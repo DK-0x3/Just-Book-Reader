@@ -8,7 +8,12 @@ import BookDetails from './BookDetails.vue';
 import SelectMenu from './SelectMenu.vue';
 import Icon from './Icon.vue';
 import type { PreferencesService } from '../app/preferences-service';
-import { galleryThemes, isGalleryTheme } from '../domain/preferences';
+import {
+  galleryCardSizes,
+  galleryThemes,
+  isGalleryCardSize,
+  isGalleryTheme,
+} from '../domain/preferences';
 
 const props = defineProps<{
   service: LibraryService;
@@ -21,9 +26,17 @@ const { t } = useI18n({ useScope: 'global' });
 const snapshot = shallowRef<LibrarySnapshot>({ books: [], scanning: true });
 const query = ref('');
 const sort = ref<BookSort>('title');
-const themeOptions = computed(() => galleryThemes.map(value => ({ value, label: t(`appearance.${value}`) })));
+const themeOptions = computed(() => galleryThemes.map(value => ({
+  value,
+  label: t(`appearance.${value}`),
+})));
+const cardSizeOptions = computed(() => galleryCardSizes.map(value => ({
+  value,
+  label: t(`appearance.sizes.${value}`),
+})));
 const sortOptions = computed(() => [
-  { value: 'title', label: t('library.sortTitle') }, { value: 'author', label: t('library.sortAuthor') },
+  { value: 'title', label: t('library.sortTitle') },
+  { value: 'author', label: t('library.sortAuthor') },
 ]);
 const searchInput = ref<HTMLInputElement>();
 const selectedPath = ref<string>();
@@ -38,7 +51,8 @@ const books = computed(() => {
 });
 const selectedBook = computed(() => snapshot.value.books.find(book => book.path === selectedPath.value));
 const indexing = computed(() => snapshot.value.indexing);
-const indexingActive = computed(() => indexing.value && indexing.value.completed + indexing.value.failed < indexing.value.total);
+const indexingActive = computed(() => indexing.value
+  && indexing.value.completed + indexing.value.failed < indexing.value.total);
 const searchIncomplete = computed(() => indexing.value && indexing.value.completed < indexing.value.total);
 let detailsTrigger: HTMLButtonElement | undefined;
 let stopLibrary: (() => void) | undefined;
@@ -46,6 +60,10 @@ let stopPreferences: (() => void) | undefined;
 
 function changeTheme(value: string): void {
   if (isGalleryTheme(value)) void preferences.setTheme(value);
+}
+
+function changeCardSize(value: string): void {
+  if (isGalleryCardSize(value)) void preferences.setCardSize(value);
 }
 
 function changeSort(value: string): void {
@@ -127,6 +145,7 @@ onUnmounted(() => {
     :class="$style.jbrGallery"
     :data-theme="appearance.theme"
     :data-device="preferences.profile"
+    :data-card-size="appearance.cardSize"
     :aria-busy="snapshot.scanning"
     data-testid="library"
   >
@@ -183,6 +202,16 @@ onUnmounted(() => {
           >
             <Icon name="close" />
           </button>
+        </div>
+        <div :class="[$style.field, $style.cardSize]">
+          <span :class="$style.label">{{ t('appearance.cardSize') }}</span>
+          <SelectMenu
+            :model-value="appearance.cardSize"
+            :options="cardSizeOptions"
+            :label="t('appearance.cardSize')"
+            :disabled="appearance.loading"
+            @update:model-value="changeCardSize"
+          />
         </div>
         <div :class="[$style.field, $style.sort]">
           <span :class="$style.label">{{ t('library.sort') }}</span>
@@ -252,6 +281,7 @@ onUnmounted(() => {
         <li v-for="book in books" :key="book.path">
           <BookCard
             :book="book"
+            :title-tooltip-enabled="preferences.profile === 'desktop'"
             @visibility="setBookVisibility"
             @select="openDetails"
             @retry="retryMetadata"
@@ -277,6 +307,24 @@ onUnmounted(() => {
   color: var(--jbr-text);
   font: 14px/1.5 var(--font-interface, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   min-height: 100%;
+  container: jbr-gallery / inline-size;
+  --jbr-card-width: 180px;
+
+  &[data-card-size='small'] {
+    --jbr-card-width: 140px;
+  }
+
+  &[data-card-size='large'] {
+    --jbr-card-width: 220px;
+  }
+
+  &[data-card-size='xlarge'] {
+    --jbr-card-width: 280px;
+  }
+
+  &[data-card-size='huge'] {
+    --jbr-card-width: 340px;
+  }
 
   &, *, *::before, *::after {
     box-sizing: border-box;
@@ -326,7 +374,7 @@ onUnmounted(() => {
   width: 190px;
 }
 
-.sort {
+.cardSize, .sort {
   flex: 0 1 190px;
 }
 
@@ -416,14 +464,23 @@ onUnmounted(() => {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
-  gap: 28px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--jbr-card-width), 100%), 1fr));
+  gap: 24px 20px;
   list-style: none;
   padding: 0;
   margin: 0;
 
   > li {
     min-width: 0;
+  }
+
+  > li:nth-child(3n + 2) {
+    --jbr-cover-background: linear-gradient(160deg, var(--jbr-surface), color-mix(in srgb, var(--jbr-muted) 25%, var(--jbr-surface)));
+  }
+
+  > li:nth-child(3n) {
+    --jbr-cover-decoration-radius: 18%;
+    --jbr-cover-decoration-transform: rotate(30deg);
   }
 }
 
@@ -466,6 +523,29 @@ onUnmounted(() => {
   }
 }
 
+@container jbr-gallery (max-width: 540px) {
+  .grid {
+    --jbr-card-width: 130px;
+    gap: 18px 13px;
+  }
+
+  .jbrGallery[data-card-size='small'] .grid {
+    --jbr-card-width: 110px;
+  }
+
+  .jbrGallery[data-card-size='large'] .grid {
+    --jbr-card-width: 170px;
+  }
+
+  .jbrGallery[data-card-size='xlarge'] .grid {
+    --jbr-card-width: 220px;
+  }
+
+  .jbrGallery[data-card-size='huge'] .grid {
+    --jbr-card-width: 280px;
+  }
+}
+
 @media (max-width: 600px) {
   .actions {
     width: 100%;
@@ -476,7 +556,7 @@ onUnmounted(() => {
     width: auto;
   }
 
-  .sort {
+  .cardSize, .sort {
     flex: 1 1 190px;
   }
 }

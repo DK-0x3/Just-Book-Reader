@@ -154,7 +154,7 @@ test('e-ink removes shadows and motion; reduced-motion also prevents card moveme
   await page.goto('/');
   await page.getByLabel('Выбрать EPUB').setInputFiles({ name: 'motion.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Без движения', coverHref: null }) });
   const card = page.getByTestId('book-card');
-  const cover = card.locator('div[aria-hidden="true"]');
+  const cover = card.getByTestId('book-cover');
   await choose(page, 'E-ink');
   await card.hover();
   await expect(cover).toHaveCSS('transform', 'none');
@@ -168,6 +168,8 @@ test('e-ink removes shadows and motion; reduced-motion also prevents card moveme
   await card.hover();
   await expect(cover).toHaveCSS('transform', 'none');
   await expect(cover).toHaveCSS('transition-duration', '0s');
+  await expect(card).toHaveCSS('border-radius', '15px');
+  expect(await cover.evaluate(element => getComputedStyle(element, '::after').display)).toBe('block');
 });
 
 test('failed saving restores the previous theme, preserves data and allows retry', async ({ page }) => {
@@ -186,7 +188,7 @@ test('failed saving restores the previous theme, preserves data and allows retry
   await page.goto('/');
   await expect(page.getByTestId('library')).toHaveAttribute('data-theme', 'light');
   await choose(page, 'Сепия');
-  await expect(page.getByRole('alert')).toHaveText('Не удалось сохранить тему. Возвращена предыдущая тема.');
+  await expect(page.getByRole('alert')).toHaveText('Не удалось сохранить настройки. Для несохранённых изменений возвращены предыдущие значения.');
   await expect(page.getByTestId('library')).toHaveAttribute('data-theme', 'light');
   await expect(page.getByRole('combobox', { name: 'Тема', exact: true })).toBeFocused();
   expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? ''), key)).toEqual(data);
@@ -209,7 +211,7 @@ for (const raw of ['{broken', 'null', '{"schemaVersion":99,"future":"keep"}']) {
     await page.goto('/');
     await expect(page.getByRole('alert')).toHaveText('Не удалось загрузить настройки. Сохранённые данные не изменены.');
     await choose(page, 'Тёмная');
-    await expect(page.getByRole('alert')).toHaveText('Не удалось сохранить тему. Возвращена предыдущая тема.');
+    await expect(page.getByRole('alert')).toHaveText('Не удалось сохранить настройки. Для несохранённых изменений возвращены предыдущие значения.');
     await expect(page.getByTestId('library')).toHaveAttribute('data-theme', 'obsidian');
     expect(await page.evaluate(key => localStorage.getItem(key), key)).toBe(raw);
   });

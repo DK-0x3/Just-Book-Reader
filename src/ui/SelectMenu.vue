@@ -10,9 +10,10 @@ import {
   ref,
   watch,
   type CSSProperties,
-} from "vue";
-import Icon from "./Icon.vue";
-import type { IconName } from "./icons";
+} from 'vue';
+import Icon from './Icon.vue';
+import type { IconName } from './icons';
+import { popupPosition, popupViewport } from './popup-geometry';
 
 const props = defineProps<{
   modelValue: string;
@@ -26,7 +27,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  "update:modelValue": [value: string];
+  'update:modelValue': [value: string];
 }>();
 
 const root = ref<HTMLElement>();
@@ -34,7 +35,7 @@ const trigger = ref<HTMLButtonElement>();
 const popup = ref<HTMLUListElement>();
 const open = ref(false);
 const activeIndex = ref(0);
-const placement = ref<CSSProperties>({ visibility: "hidden" });
+const placement = ref<CSSProperties>({ visibility: 'hidden' });
 const id = `jbr-select-${++nextSelectId}`;
 
 const TYPEAHEAD_RESET_MS = 700;
@@ -50,18 +51,18 @@ const selectedLabel = computed(
   () => props.options[selectedIndex.value]?.label ?? props.modelValue,
 );
 let stopTracking: (() => void) | undefined;
-let typeaheadText = "";
+let typeaheadText = '';
 let lastTypedAt = 0;
 
 function close(): void {
   open.value = false;
-  typeaheadText = "";
+  typeaheadText = '';
 }
 
 function show(index = Math.max(0, selectedIndex.value)): void {
   if (props.disabled || !props.options.length) return;
   activeIndex.value = Math.max(0, Math.min(index, props.options.length - 1));
-  placement.value = { visibility: "hidden" };
+  placement.value = { visibility: 'hidden' };
   open.value = true;
   void nextTick(() => {
     position();
@@ -75,7 +76,7 @@ function choose(index = activeIndex.value, returnFocus = true): void {
   close();
   if (returnFocus) trigger.value?.focus();
   if (option.value !== props.modelValue)
-    emit("update:modelValue", option.value);
+    emit('update:modelValue', option.value);
 }
 
 function move(index: number): void {
@@ -96,7 +97,7 @@ function revealActive(): void {
 
 function typeahead(key: string): void {
   const normalize = (text: string) =>
-    text.normalize("NFC").toLocaleLowerCase().replace(/ё/g, "е");
+    text.normalize('NFC').toLocaleLowerCase().replace(/ё/g, 'е');
   const now = Date.now();
   typeaheadText =
     now - lastTypedAt > TYPEAHEAD_RESET_MS ? key : typeaheadText + key;
@@ -111,7 +112,7 @@ function typeahead(key: string): void {
       : activeIndex.value + 1;
   for (let offset = 0; offset < props.options.length; offset++) {
     const index = (start + offset) % props.options.length;
-    if (normalize(props.options[index]?.label ?? "").startsWith(needle)) {
+    if (normalize(props.options[index]?.label ?? '').startsWith(needle)) {
       move(index);
       break;
     }
@@ -121,11 +122,11 @@ function typeahead(key: string): void {
 function keydown(event: KeyboardEvent): void {
   if (props.disabled || event.isComposing) return;
   const wasOpen = open.value;
-  if (event.key === "Tab") {
+  if (event.key === 'Tab') {
     if (wasOpen) choose(activeIndex.value, false);
     return;
   }
-  if (event.key === "Escape") {
+  if (event.key === 'Escape') {
     if (wasOpen) {
       event.preventDefault();
       event.stopPropagation();
@@ -133,33 +134,30 @@ function keydown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (event.key === "ArrowUp" && event.altKey && wasOpen) {
+  if (event.key === 'ArrowUp' && event.altKey && wasOpen) {
     event.preventDefault();
     choose();
     return;
   }
-  if (["Enter", " "].includes(event.key)) {
+  if (['Enter', ' '].includes(event.key)) {
     event.preventDefault();
     if (wasOpen) choose();
     else show();
     return;
   }
   if (
-    ["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"].includes(
+    ['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp'].includes(
       event.key,
     )
   ) {
     event.preventDefault();
     if (!wasOpen) show();
-    if (event.key === "Home") move(0);
-    else if (event.key === "End") move(props.options.length - 1);
-    else if (wasOpen)
-      move(
-        activeIndex.value +
-          ({ ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[
-            event.key
-          ] ?? 0),
-      );
+    if (event.key === 'Home') move(0);
+    else if (event.key === 'End') move(props.options.length - 1);
+    else if (wasOpen) {
+      const offset = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[event.key] ?? 0;
+      move(activeIndex.value + offset);
+    }
     return;
   }
   if (
@@ -179,13 +177,8 @@ function position(): void {
   const list = popup.value;
   const win = button?.ownerDocument.defaultView;
   if (!open.value || !button || !list || !win) return;
-  const viewport = win.visualViewport;
-  const leftEdge = (viewport?.offsetLeft ?? 0) + VIEWPORT_MARGIN;
-  const topEdge = (viewport?.offsetTop ?? 0) + VIEWPORT_MARGIN;
-  const rightEdge =
-    leftEdge + (viewport?.width ?? win.innerWidth) - VIEWPORT_MARGIN * 2;
-  const bottomEdge =
-    topEdge + (viewport?.height ?? win.innerHeight) - VIEWPORT_MARGIN * 2;
+  const viewport = popupViewport(button, VIEWPORT_MARGIN);
+  const { left: leftEdge, top: topEdge, right: rightEdge, bottom: bottomEdge } = viewport;
   const bounds = button.getBoundingClientRect();
   if (bounds.bottom < topEdge || bounds.top > bottomEdge) {
     close();
@@ -203,12 +196,14 @@ function position(): void {
     Math.min(MAX_POPUP_HEIGHT, upwards ? above : below),
   );
   const height = Math.min(list.scrollHeight + 2, maxHeight);
+  const preferredTop = upwards ? bounds.top - POPUP_GAP - height : bounds.bottom + POPUP_GAP;
+  const left = Math.max(leftEdge, Math.min(bounds.left, rightEdge - width));
+  const top = Math.max(topEdge, Math.min(preferredTop, bottomEdge - height));
   placement.value = {
-    left: `${Math.max(leftEdge, Math.min(bounds.left, rightEdge - width))}px`,
-    top: `${Math.max(topEdge, Math.min(upwards ? bounds.top - POPUP_GAP - height : bounds.bottom + POPUP_GAP, bottomEdge - height))}px`,
+    ...popupPosition(list, left, top),
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
-    visibility: "visible",
+    visibility: 'visible',
   };
 }
 
@@ -230,24 +225,24 @@ watch(open, (value) => {
   const outside = (event: Event) => {
     if (root.value && !event.composedPath().includes(root.value)) close();
   };
-  doc.addEventListener("pointerdown", outside, true);
-  doc.addEventListener("focusin", outside);
-  win.addEventListener("resize", schedule);
-  win.addEventListener("scroll", schedule, true);
-  win.visualViewport?.addEventListener("resize", schedule);
-  win.visualViewport?.addEventListener("scroll", schedule);
+  doc.addEventListener('pointerdown', outside, true);
+  doc.addEventListener('focusin', outside);
+  win.addEventListener('resize', schedule);
+  win.addEventListener('scroll', schedule, true);
+  win.visualViewport?.addEventListener('resize', schedule);
+  win.visualViewport?.addEventListener('scroll', schedule);
   const observer =
-    typeof ResizeObserver === "undefined"
+    typeof win.ResizeObserver === 'undefined'
       ? undefined
-      : new ResizeObserver(schedule);
+      : new win.ResizeObserver(schedule);
   if (trigger.value) observer?.observe(trigger.value);
   stopTracking = () => {
-    doc.removeEventListener("pointerdown", outside, true);
-    doc.removeEventListener("focusin", outside);
-    win.removeEventListener("resize", schedule);
-    win.removeEventListener("scroll", schedule, true);
-    win.visualViewport?.removeEventListener("resize", schedule);
-    win.visualViewport?.removeEventListener("scroll", schedule);
+    doc.removeEventListener('pointerdown', outside, true);
+    doc.removeEventListener('focusin', outside);
+    win.removeEventListener('resize', schedule);
+    win.removeEventListener('scroll', schedule, true);
+    win.visualViewport?.removeEventListener('resize', schedule);
+    win.visualViewport?.removeEventListener('scroll', schedule);
     observer?.disconnect();
     if (frame) win.cancelAnimationFrame(frame);
   };
@@ -323,17 +318,18 @@ onBeforeUnmount(() => {
         @pointerdown.prevent
         @click="choose(index)"
       >
-        <span>{{ option.label }}</span
-        ><Icon v-if="option.value === modelValue" name="check" />
+        <span>{{ option.label }}</span>
+        <Icon v-if="option.value === modelValue" name="check" />
       </li>
     </ul>
   </div>
 </template>
 
 <style module lang="scss">
-@use "./controls";
+@use './controls';
 
 .select {
+  position: relative;
   min-width: 0;
   max-width: 100%;
 }
@@ -358,7 +354,7 @@ onBeforeUnmount(() => {
 
 .popup {
   box-sizing: border-box;
-  position: fixed;
+  position: absolute;
   z-index: 1000;
   overflow: auto;
   overscroll-behavior: contain;

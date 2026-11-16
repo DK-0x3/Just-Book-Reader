@@ -32,7 +32,8 @@
     "tooLarge": "This EPUB exceeds the 128 MiB limit.",
     "bytes": "B",
     "kib": "KiB",
-    "mib": "MiB"
+    "mib": "MiB",
+    "progressUnavailable": "Reading progress is not available yet"
   },
   "commands": {
     "openLibrary": "Open library"
@@ -57,6 +58,14 @@
     "eink": "E-ink",
     "saving": "Saving…",
     "loadError": "Could not load preferences. Saved data has not been changed.",
-    "saveError": "Could not save the theme. Your previous theme has been restored."
+    "saveError": "Could not save preferences. Unsaved changes have been restored to their previous values.",
+    "cardSize": "Card size",
+    "sizes": {
+      "small": "Small",
+      "medium": "Medium",
+      "large": "Large",
+      "xlarge": "Extra large",
+      "huge": "Huge"
+    }
   }
 }

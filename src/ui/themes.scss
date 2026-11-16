@@ -9,7 +9,6 @@
   --jbr-focus: var(--interactive-accent, #b4bcff);
   --jbr-selected: var(--background-modifier-hover, #303039);
   --jbr-popup-shadow: 0 16px 48px rgb(0 0 0 / 20%);
-  --jbr-card-shadow: 0 10px 24px rgb(0 0 0 / 12%);
   --jbr-card-transform: translateY(-2px);
   --jbr-duration: 140ms;
   color-scheme: inherit;
@@ -66,13 +65,22 @@
     --jbr-focus: #000000;
     --jbr-selected: #e8e8e8;
     --jbr-popup-shadow: none;
-    --jbr-card-shadow: none;
     --jbr-card-transform: none;
     --jbr-duration: 0ms;
+    --jbr-card-border: var(--jbr-border);
+    --jbr-card-radius: 2px;
+    --jbr-cover-border: 1px solid var(--jbr-border);
+    --jbr-cover-fill: var(--jbr-background);
+    --jbr-cover-radius: 2px;
+    --jbr-cover-decoration-display: none;
+    --jbr-cover-filter: grayscale(1);
     color-scheme: light;
   }
 
-  &[data-theme='eink'], &[data-theme='eink'] * {
+  &[data-theme='eink'],
+  &[data-theme='eink'] *,
+  &[data-theme='eink'] *::before,
+  &[data-theme='eink'] *::after {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;

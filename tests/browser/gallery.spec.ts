@@ -191,5 +191,6 @@ test('background indexing keeps card order stable and does not create covers for
   expect(new Set(reads).size).toBe(40);
   await expect(page.getByTestId('book-card').last().locator('img')).toHaveCount(0);
   expect(await page.evaluate(() => scrollY)).toBe(0);
-  await expect(page.getByTestId('book-path')).toHaveText(Array.from({ length: 40 }, (_, i) => `book-${i}.epub`));
+  expect(await page.getByTestId('book-card').evaluateAll(cards => cards.map(card => card.getAttribute('data-book-path'))))
+    .toEqual(Array.from({ length: 40 }, (_, i) => `book-${i}.epub`));
 });

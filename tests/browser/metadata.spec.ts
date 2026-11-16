@@ -37,7 +37,7 @@ test('shows EPUB2/3 title, authors and raster covers; a broken image uses the pl
   await expect(legacy.getByTestId('book-author')).toHaveText('One author');
   const broken = page.getByTestId('book-card').filter({ has: page.getByRole('heading', { name: 'Kept title' }) });
   await expect(broken.locator('img')).toHaveCount(0);
-  await expect(broken.getByText('EPUB', { exact: true })).toBeVisible();
+  await expect(broken.getByTestId('book-format')).toBeVisible();
   await expect(page.getByText('Не удалось прочитать сведения о книге.')).toBeVisible();
   await page.getByLabel('Язык').selectOption('en');
   await expect(page.getByText('Could not read book information.')).toBeVisible();

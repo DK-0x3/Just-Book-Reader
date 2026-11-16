@@ -1,6 +1,8 @@
 import {
+  isGalleryCardSize,
   isGalleryTheme,
   type DeviceProfile,
+  type GalleryCardSize,
   type GalleryTheme,
   type PreferencesData,
 } from '../domain/preferences';
@@ -11,8 +13,13 @@ function isRecord(value: unknown): value is PreferencesData {
 
 function validate(data: unknown): PreferencesData {
   if (data === undefined) return { schemaVersion: 1 };
-  if (!isRecord(data) || data.schemaVersion !== 1
-    || (data.profiles !== undefined && !isRecord(data.profiles))) throw new Error('invalid-preferences');
+  if (
+    !isRecord(data)
+    || data.schemaVersion !== 1
+    || (data.profiles !== undefined && !isRecord(data.profiles))
+  ) {
+    throw new Error('invalid-preferences');
+  }
   return data;
 }
 
@@ -31,14 +38,32 @@ export function readTheme(data: unknown, profile: DeviceProfile): GalleryTheme {
   return value;
 }
 
-export function withTheme(data: unknown, profile: DeviceProfile, theme: GalleryTheme): PreferencesData {
-  if (!isGalleryTheme(theme)) throw new Error('invalid-theme');
+export function readCardSize(data: unknown, profile: DeviceProfile): GalleryCardSize {
+  const value = profileData(validate(data), profile).galleryCardSize;
+  if (value === undefined) return 'medium';
+  if (!isGalleryCardSize(value)) throw new Error('invalid-card-size');
+  return value;
+}
+
+function withSettings(data: unknown, profile: DeviceProfile, settings: PreferencesData): PreferencesData {
   const record = validate(data);
   readTheme(record, profile);
+  readCardSize(record, profile);
   return {
-    ...record, profiles: {
+    ...record,
+    profiles: {
       ...(record.profiles as PreferencesData | undefined),
-      [profile]: { ...profileData(record, profile), galleryTheme: theme }
-    }
+      [profile]: { ...profileData(record, profile), ...settings },
+    },
   };
+}
+
+export function withTheme(data: unknown, profile: DeviceProfile, theme: GalleryTheme): PreferencesData {
+  if (!isGalleryTheme(theme)) throw new Error('invalid-theme');
+  return withSettings(data, profile, { galleryTheme: theme });
+}
+
+export function withCardSize(data: unknown, profile: DeviceProfile, cardSize: GalleryCardSize): PreferencesData {
+  if (!isGalleryCardSize(cardSize)) throw new Error('invalid-card-size');
+  return withSettings(data, profile, { galleryCardSize: cardSize });
 }

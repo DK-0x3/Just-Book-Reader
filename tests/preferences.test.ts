@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DataAdapter } from 'obsidian';
-import { readTheme, withTheme } from '../src/app/preferences';
+import { readCardSize, readTheme, withCardSize, withTheme } from '../src/app/preferences';
 import { PreferencesService } from '../src/app/preferences-service';
 import { createObsidianPreferencesStorage } from '../src/obsidian/preferences';
-import type { GalleryTheme, PreferencesStorage } from '../src/domain/preferences';
+import {
+  galleryCardSizes,
+  type GalleryCardSize,
+  type GalleryTheme,
+  type PreferencesStorage,
+} from '../src/domain/preferences';
 
 function memoryStorage(initial?: unknown) {
   let data = initial;
@@ -72,7 +77,7 @@ describe('host preference service', () => {
     const stop = service.subscribe(listener);
     await Promise.all([service.load(), service.load()]);
     expect(s.storage.read).toHaveBeenCalledOnce();
-    expect(service.snapshot()).toEqual({ theme: 'eink', loading: false, saving: false, error: undefined });
+    expect(service.snapshot()).toEqual({ theme: 'eink', cardSize: 'medium', loading: false, saving: false, error: undefined });
     stop();
     const calls = listener.mock.calls.length;
     await service.setTheme('sepia');
@@ -272,4 +277,111 @@ describe('native preference storage', () => {
       expect(s.adapter.write).not.toHaveBeenCalled();
       service.dispose();
     });
+});
+
+describe('card size preference format', () => {
+  it('defaults old theme-only data to medium without writing new fields', () => {
+    expect(readCardSize(undefined, 'desktop')).toBe('medium');
+    const data = withTheme(undefined, 'mobile', 'eink');
+    expect(readCardSize(data, 'mobile')).toBe('medium');
+    expect(data).toEqual({ schemaVersion: 1, profiles: { mobile: { galleryTheme: 'eink' } } });
+  });
+
+  it.each(galleryCardSizes)('persists %s while preserving theme, unknown fields and the other profile', size => {
+    const source = Object.freeze({
+      schemaVersion: 1,
+      keep: 7,
+      profiles: Object.freeze({
+        desktop: Object.freeze({ galleryTheme: 'sepia', extra: true }),
+        mobile: Object.freeze({ galleryCardSize: 'small', galleryTheme: 'eink' }),
+      }),
+    });
+    const next = withCardSize(source, 'desktop', size);
+    expect(readCardSize(next, 'desktop')).toBe(size);
+    expect(readTheme(next, 'desktop')).toBe('sepia');
+    expect(next).toEqual({
+      ...source,
+      profiles: { ...source.profiles, desktop: { ...source.profiles.desktop, galleryCardSize: size } },
+    });
+    expect(readCardSize(source, 'desktop')).toBe('medium');
+    expect(readCardSize(withTheme(next, 'desktop', 'dark'), 'desktop')).toBe(size);
+  });
+
+  it.each([null, [], false, {}, { schemaVersion: 2 }, { schemaVersion: 1, profiles: [] },
+    { schemaVersion: 1, profiles: { desktop: null } },
+    { schemaVersion: 1, profiles: { desktop: { galleryCardSize: 'future' } } },
+    { schemaVersion: 1, profiles: { desktop: { galleryCardSize: null } } },
+  ])('refuses invalid data instead of replacing it: %j', data => {
+    expect(() => readCardSize(data, 'desktop')).toThrow();
+    expect(() => withCardSize(data, 'desktop', 'large')).toThrow();
+    expect(() => withTheme(data, 'desktop', 'light')).toThrow();
+  });
+
+  it('refuses invalid runtime sizes and invalid known fields', () => {
+    expect(() => withCardSize(undefined, 'desktop', 'invalid' as GalleryCardSize)).toThrow('invalid-card-size');
+    expect(() => withCardSize(withTheme(undefined, 'desktop', 'light'), 'desktop', null as unknown as GalleryCardSize)).toThrow();
+    expect(() => withCardSize({ schemaVersion: 1, profiles: { desktop: { galleryTheme: 'future' } } }, 'desktop', 'small')).toThrow();
+  });
+});
+
+describe('shared appearance queue', () => {
+  it('merges rapid size and theme requests without losing either latest choice', async () => {
+    const s = memoryStorage();
+    const gate = deferred();
+    const update = s.storage.update;
+    let count = 0;
+    s.storage.update = vi.fn(async change => {
+      if (++count === 1) await gate.promise;
+      await update(change);
+    });
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    const requests = [service.setCardSize('large'), service.setTheme('sepia'), service.setCardSize('huge')];
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', saving: true });
+    gate.resolve();
+    expect(await Promise.all(requests)).toEqual([true, true, true]);
+    expect(s.data()).toEqual({ schemaVersion: 1, profiles: { desktop: { galleryCardSize: 'huge', galleryTheme: 'sepia' } } });
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', saving: false });
+    service.dispose();
+  });
+
+  it('rolls back only a failed size while a queued theme still succeeds', async () => {
+    const s = memoryStorage(withCardSize(withTheme(undefined, 'desktop', 'light'), 'desktop', 'small'));
+    const update = s.storage.update;
+    s.storage.update = vi.fn().mockRejectedValueOnce(new Error('private detail')).mockImplementation(update);
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    expect(await Promise.all([service.setCardSize('huge'), service.setTheme('sepia')])).toEqual([false, true]);
+    expect(service.snapshot()).toMatchObject({ cardSize: 'small', theme: 'sepia', error: 'save', saving: false });
+    expect(await service.setCardSize('large')).toBe(true);
+    expect(service.snapshot()).toMatchObject({ cardSize: 'large', theme: 'sepia', error: undefined });
+    service.dispose();
+  });
+
+  it('rolls back only a failed theme while a queued size still succeeds', async () => {
+    const s = memoryStorage(withTheme(undefined, 'desktop', 'light'));
+    const update = s.storage.update;
+    s.storage.update = vi.fn().mockRejectedValueOnce(new Error('private detail')).mockImplementation(update);
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    expect(await Promise.all([service.setTheme('sepia'), service.setCardSize('small')])).toEqual([false, true]);
+    expect(service.snapshot()).toMatchObject({ theme: 'light', cardSize: 'small', error: 'save', saving: false });
+    service.dispose();
+  });
+
+  it('loads a saved theme without overwriting a size requested before the initial read', async () => {
+    const s = memoryStorage(withTheme(undefined, 'desktop', 'sepia'));
+    const gate = deferred();
+    const read = s.storage.read;
+    s.storage.read = vi.fn(async () => {
+      await gate.promise;
+      return read();
+    });
+    const service = new PreferencesService(s.storage, 'desktop');
+    const writing = service.setCardSize('huge');
+    gate.resolve();
+    expect(await writing).toBe(true);
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', loading: false });
+    service.dispose();
+  });
 });

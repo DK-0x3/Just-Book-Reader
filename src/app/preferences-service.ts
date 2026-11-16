@@ -1,21 +1,33 @@
 import {
+  isGalleryCardSize,
   isGalleryTheme,
   type DeviceProfile,
+  type GalleryAppearance,
+  type GalleryCardSize,
   type GalleryTheme,
+  type PreferencesData,
   type PreferencesSnapshot,
   type PreferencesStorage,
 } from '../domain/preferences';
-import { readTheme, withTheme } from './preferences';
+import { readCardSize, readTheme, withCardSize, withTheme } from './preferences';
+
+type AppearanceKey = keyof GalleryAppearance;
 
 /** One host owns this queue; views only subscribe and request changes. */
 export class PreferencesService {
-  private state: PreferencesSnapshot = { theme: 'obsidian', loading: true, saving: false };
+  private state: PreferencesSnapshot = {
+    theme: 'obsidian',
+    cardSize: 'medium',
+    loading: true,
+    saving: false,
+  };
   private listeners = new Set<(value: PreferencesSnapshot) => void>();
   private loading?: Promise<void>;
   private writeQueue = Promise.resolve();
   private pendingWriteCount = 0;
-  private confirmedTheme: GalleryTheme = 'obsidian';
-  private latestRequestId = 0;
+  private confirmedAppearance: GalleryAppearance = { theme: 'obsidian', cardSize: 'medium' };
+  private latestRequestIds: Record<AppearanceKey, number> = { theme: 0, cardSize: 0 };
+  private saveErrors = new Set<AppearanceKey>();
   private disposed = false;
 
   constructor(private storage: PreferencesStorage, readonly profile: DeviceProfile) {}
@@ -39,33 +51,67 @@ export class PreferencesService {
 
   private async read(): Promise<void> {
     try {
-      const theme = readTheme(await this.storage.read(), this.profile);
-      this.confirmedTheme = theme;
-      this.publish({ ...this.state, theme: this.pendingWriteCount ? this.state.theme : theme, loading: false, error: undefined });
+      const data = await this.storage.read();
+      this.confirmedAppearance = {
+        theme: readTheme(data, this.profile),
+        cardSize: readCardSize(data, this.profile),
+      };
+      this.publish({
+        ...this.state,
+        theme: this.latestRequestIds.theme ? this.state.theme : this.confirmedAppearance.theme,
+        cardSize: this.latestRequestIds.cardSize ? this.state.cardSize : this.confirmedAppearance.cardSize,
+        loading: false,
+        error: undefined,
+      });
     } catch {
       this.publish({ ...this.state, loading: false, error: 'load' });
     }
   }
 
   setTheme(theme: GalleryTheme): Promise<boolean> {
-    if (this.disposed || !isGalleryTheme(theme)) return Promise.resolve(false);
-    const requestId = ++this.latestRequestId;
+    if (!isGalleryTheme(theme)) return Promise.resolve(false);
+    return this.update('theme', theme, data => withTheme(data, this.profile, theme));
+  }
+
+  setCardSize(cardSize: GalleryCardSize): Promise<boolean> {
+    if (!isGalleryCardSize(cardSize)) return Promise.resolve(false);
+    return this.update('cardSize', cardSize, data => withCardSize(data, this.profile, cardSize));
+  }
+
+  private update<Key extends AppearanceKey>(
+    key: Key,
+    value: GalleryAppearance[Key],
+    change: (data: unknown) => PreferencesData,
+  ): Promise<boolean> {
+    if (this.disposed) return Promise.resolve(false);
+    const requestId = ++this.latestRequestIds[key];
     this.pendingWriteCount++;
-    this.publish({ ...this.state, theme, saving: true, error: undefined });
+    this.saveErrors.delete(key);
+    this.publish({
+      ...this.state,
+      [key]: value,
+      saving: true,
+      error: this.saveErrors.size ? 'save' : undefined,
+    });
     const write = this.writeQueue.then(async () => {
       await this.load();
       let saved = false;
       try {
-        await this.storage.update(data => withTheme(data, this.profile, theme));
-        this.confirmedTheme = theme;
+        await this.storage.update(change);
+        this.confirmedAppearance = { ...this.confirmedAppearance, [key]: value };
         saved = true;
       } catch {
-        if (requestId === this.latestRequestId) {
-          this.publish({ ...this.state, theme: this.confirmedTheme, error: 'save' });
+        if (requestId === this.latestRequestIds[key]) {
+          this.saveErrors.add(key);
+          this.publish({ ...this.state, [key]: this.confirmedAppearance[key] });
         }
       } finally {
         this.pendingWriteCount--;
-        this.publish({ ...this.state, saving: this.pendingWriteCount > 0 });
+        this.publish({
+          ...this.state,
+          saving: this.pendingWriteCount > 0,
+          error: this.saveErrors.size ? 'save' : undefined,
+        });
       }
       return saved;
     });
