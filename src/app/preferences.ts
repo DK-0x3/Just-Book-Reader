@@ -7,11 +7,11 @@ import {
   type PreferencesData,
 } from '../domain/preferences';
 
-function isRecord(value: unknown): value is PreferencesData {
+export function isRecord(value: unknown): value is PreferencesData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function validate(data: unknown): PreferencesData {
+export function validatePreferences(data: unknown): PreferencesData {
   if (data === undefined) return { schemaVersion: 1 };
   if (
     !isRecord(data)
@@ -23,7 +23,7 @@ function validate(data: unknown): PreferencesData {
   return data;
 }
 
-function profileData(data: PreferencesData, profile: DeviceProfile): PreferencesData {
+export function profileData(data: PreferencesData, profile: DeviceProfile): PreferencesData {
   const profiles = data.profiles as PreferencesData | undefined;
   const settings = profiles?.[profile];
   if (settings === undefined) return {};
@@ -32,21 +32,21 @@ function profileData(data: PreferencesData, profile: DeviceProfile): Preferences
 }
 
 export function readTheme(data: unknown, profile: DeviceProfile): GalleryTheme {
-  const value = profileData(validate(data), profile).galleryTheme;
+  const value = profileData(validatePreferences(data), profile).galleryTheme;
   if (value === undefined) return 'obsidian';
   if (!isGalleryTheme(value)) throw new Error('invalid-theme');
   return value;
 }
 
 export function readCardSize(data: unknown, profile: DeviceProfile): GalleryCardSize {
-  const value = profileData(validate(data), profile).galleryCardSize;
+  const value = profileData(validatePreferences(data), profile).galleryCardSize;
   if (value === undefined) return 'medium';
   if (!isGalleryCardSize(value)) throw new Error('invalid-card-size');
   return value;
 }
 
-function withSettings(data: unknown, profile: DeviceProfile, settings: PreferencesData): PreferencesData {
-  const record = validate(data);
+export function withSettings(data: unknown, profile: DeviceProfile, settings: PreferencesData): PreferencesData {
+  const record = validatePreferences(data);
   readTheme(record, profile);
   readCardSize(record, profile);
   return {

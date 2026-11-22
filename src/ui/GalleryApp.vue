@@ -2,12 +2,14 @@
 import { useI18n } from 'vue-i18n';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { LibraryService } from '../app/library-service';
+import type { PreferencesService } from '../app/preferences-service';
+import type { ReaderService } from '../app/reader-service';
 import { filterBooks, type Book, type BookSort, type LibrarySnapshot } from '../domain/library';
 import BookCard from './BookCard.vue';
 import BookDetails from './BookDetails.vue';
+import ReaderView from './ReaderView.vue';
 import SelectMenu from './SelectMenu.vue';
 import Icon from './Icon.vue';
-import type { PreferencesService } from '../app/preferences-service';
 import {
   galleryCardSizes,
   galleryThemes,
@@ -18,6 +20,7 @@ import {
 const props = defineProps<{
   service: LibraryService;
   preferences: PreferencesService;
+  reader: ReaderService;
 }>();
 const service = props.service;
 const preferences = props.preferences;
@@ -40,6 +43,8 @@ const sortOptions = computed(() => [
 ]);
 const searchInput = ref<HTMLInputElement>();
 const selectedPath = ref<string>();
+const readingBook = shallowRef<Book>();
+const readerView = ref<InstanceType<typeof ReaderView>>();
 const orderedPaths = ref<string[]>([]);
 const books = computed(() => {
   const byPath = new Map(snapshot.value.books.map(book => [book.path, book]));
@@ -55,6 +60,7 @@ const indexingActive = computed(() => indexing.value
   && indexing.value.completed + indexing.value.failed < indexing.value.total);
 const searchIncomplete = computed(() => indexing.value && indexing.value.completed < indexing.value.total);
 let detailsTrigger: HTMLButtonElement | undefined;
+let readerTrigger: HTMLButtonElement | undefined;
 let stopLibrary: (() => void) | undefined;
 let stopPreferences: (() => void) | undefined;
 
@@ -118,6 +124,28 @@ function closeDetails(): void {
   });
 }
 
+function openReader(path: string, trigger: HTMLButtonElement): void {
+  const book = snapshot.value.books.find(book => book.path === path);
+  if (!book) return;
+  readerTrigger = trigger;
+  readingBook.value = book;
+}
+
+function closeReader(): void {
+  readingBook.value = undefined;
+  void nextTick(() => {
+    if (readerTrigger?.isConnected) readerTrigger.focus();
+    else searchInput.value?.focus();
+    readerTrigger = undefined;
+  });
+}
+
+function flushReader(): Promise<boolean> {
+  return readerView.value?.flush() ?? Promise.resolve(true);
+}
+
+defineExpose({ flushReader });
+
 watch(selectedBook, book => {
   if (selectedPath.value && !book) closeDetails();
 });
@@ -142,14 +170,15 @@ onUnmounted(() => {
 <template>
   <section
     class="jbr-gallery"
-    :class="$style.jbrGallery"
+    :class="[$style.jbrGallery, { [$style.reading]: readingBook }]"
     :data-theme="appearance.theme"
     :data-device="preferences.profile"
     :data-card-size="appearance.cardSize"
+    :data-reading="Boolean(readingBook)"
     :aria-busy="snapshot.scanning"
     data-testid="library"
   >
-    <div :class="$style.page">
+    <div v-show="!readingBook" :class="$style.page">
       <header :class="$style.heading">
         <div>
           <p :class="$style.eyebrow">Just Book Reader</p>
@@ -283,12 +312,23 @@ onUnmounted(() => {
             :book="book"
             :title-tooltip-enabled="preferences.profile === 'desktop'"
             @visibility="setBookVisibility"
-            @select="openDetails"
+            @read="openReader"
+            @details="openDetails"
             @retry="retryMetadata"
           />
         </li>
       </ul>
     </div>
+    <ReaderView
+      v-if="readingBook"
+      ref="readerView"
+      :key="`${readingBook.path}:${readingBook.size}:${readingBook.mtime}`"
+      :file="readingBook"
+      :title="readingBook.title"
+      :theme="appearance.theme"
+      :service="reader"
+      @close="closeReader"
+    />
     <BookDetails
       v-if="selectedBook"
       :key="selectedBook.path"
@@ -339,6 +379,11 @@ onUnmounted(() => {
   @media (max-width: 600px) {
     padding: 28px 20px;
   }
+}
+
+.reading {
+  height: 100%;
+  min-height: 320px;
 }
 
 .heading {

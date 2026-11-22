@@ -51,9 +51,9 @@ for (const containment of ['contain: strict', 'transform: translateZ(0)']) {
     await card.hover();
     await expect(card).toHaveCSS('box-shadow', 'none');
     await expect(card.getByTestId('book-cover')).toHaveCSS('box-shadow', 'none');
-    await expect(card.getByRole('button')).toHaveCSS('box-shadow', 'none');
+    await expect(card.getByRole('button', { name: /^Читать книгу/ })).toHaveCSS('box-shadow', 'none');
     await page.mouse.move(1, 1);
-    await card.getByRole('button').focus();
+    await card.getByRole('button', { name: /^Читать книгу/ }).focus();
     const tooltip = page.getByRole('tooltip');
     await expect(tooltip).toBeVisible();
     const bounds = await tooltip.boundingBox();

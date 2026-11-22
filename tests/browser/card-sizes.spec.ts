@@ -184,10 +184,10 @@ test('truncated titles expose hoverable keyboard tooltips with Escape, scroll, r
   await page.goto('/');
   await loadBooks(page);
   const card = page.getByTestId('book-card').first();
-  const trigger = card.getByRole('button');
+  const trigger = card.getByRole('button', { name: /^Читать книгу/ });
   const baselineResources = await resources();
   expect(await trigger.evaluate(element => getComputedStyle(element).getPropertyValue('--no-tooltip').trim())).toBe('true');
-  await expect(trigger).toHaveAccessibleName(`Сведения о книге «${longTitle}»`);
+  await expect(trigger).toHaveAccessibleName(`Читать книгу «${longTitle}»`);
   await trigger.evaluate(button => {
     button.focus();
     button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -245,13 +245,13 @@ test('tooltips stay in a narrow desktop viewport and are absent for short titles
   await page.goto('/');
   await loadBooks(page);
   await chooseSize(page, 'Огромные');
-  const firstTrigger = page.getByTestId('book-card').first().getByRole('button');
+  const firstTrigger = page.getByTestId('book-card').first().getByRole('button', { name: /^Читать книгу/ });
   await firstTrigger.focus();
   await expectTooltipWithinViewport(page);
   await page.screenshot({ path: testInfo.outputPath('title-tooltip-320.png') });
   await page.keyboard.press('Escape');
   const shortTitle = page.getByTestId('book-card').nth(1);
-  await shortTitle.getByRole('button').focus();
+  await shortTitle.getByRole('button', { name: /^Читать книгу/ }).focus();
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   for (const width of [320, 375, 736]) {
     await page.setViewportSize({ width, height: 850 });
@@ -259,7 +259,7 @@ test('tooltips stay in a narrow desktop viewport and are absent for short titles
   }
   await page.goto('/?device=mobile');
   await loadBooks(page);
-  await page.getByTestId('book-card').first().getByRole('button').focus();
+  await page.getByTestId('book-card').first().getByRole('button', { name: /^Читать книгу/ }).focus();
   await page.getByTestId('book-card').first().hover();
   await expect(page.getByRole('tooltip')).toHaveCount(0);
   await page.getByLabel('Язык').selectOption('en');
@@ -320,7 +320,7 @@ test('cards show a static unknown progress placeholder and keep file paths in de
   await expect(cards.getByRole('img', { name: 'Прогресс чтения пока недоступен', exact: true })).toHaveCount(6);
   await expect(cards.getByRole('progressbar')).toHaveCount(0);
   await expect(cards.getByText('book-0.epub', { exact: true })).toHaveCount(0);
-  await cards.first().getByRole('button').click();
+  await cards.first().getByRole('button', { name: /^Сведения/ }).click();
   await expect(page.getByRole('dialog').getByText('book-0.epub', { exact: true })).toHaveCount(2);
   await page.keyboard.press('Escape');
   await page.getByLabel('Язык').selectOption('en');

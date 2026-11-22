@@ -13,13 +13,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   visibility: [path: string, visible: boolean];
-  select: [path: string, trigger: HTMLButtonElement];
+  read: [path: string, trigger: HTMLButtonElement];
+  details: [path: string, trigger: HTMLButtonElement];
   retry: [path: string];
 }>();
 const { t } = useI18n({ useScope: 'global' });
 
 const card = ref<HTMLElement>();
-const detailsButton = ref<HTMLButtonElement>();
+const readButton = ref<HTMLButtonElement>();
 const imageFailed = ref(false);
 const title = ref<HTMLElement>();
 const tooltip = ref<HTMLElement>();
@@ -35,7 +36,7 @@ const {
   dismissTooltip,
 } = useBookTitleTooltip(
   title,
-  detailsButton,
+  readButton,
   tooltip,
   () => props.titleTooltipEnabled,
   () => props.book.title,
@@ -44,12 +45,17 @@ let observer: IntersectionObserver | undefined;
 
 function retry(): void {
   emit('retry', props.book.path);
-  detailsButton.value?.focus();
+  readButton.value?.focus();
 }
 
-function select(event: MouseEvent): void {
+function readBook(event: MouseEvent): void {
   hideTooltip();
-  emit('select', props.book.path, event.currentTarget as HTMLButtonElement);
+  emit('read', props.book.path, event.currentTarget as HTMLButtonElement);
+}
+
+function openDetails(event: MouseEvent): void {
+  hideTooltip();
+  emit('details', props.book.path, event.currentTarget as HTMLButtonElement);
 }
 
 watch(() => props.book.coverUrl, () => {
@@ -81,15 +87,15 @@ onUnmounted(() => {
     @pointerleave="pointerLeave"
   >
     <button
-      ref="detailsButton"
-      :class="$style.detailsButton"
+      ref="readButton"
+      :class="$style.readButton"
       type="button"
-      :aria-label="t('library.openDetails', { title: book.title })"
+      :aria-label="t('reader.open', { title: book.title })"
       :aria-describedby="tooltipOpen ? tooltipId : undefined"
       @focus="focusTitle"
       @blur="blurTitle"
       @keydown.esc="dismissTooltip"
-      @click="select"
+      @click="readBook"
     >
       <span
         v-if="tooltipOpen"
@@ -131,6 +137,14 @@ onUnmounted(() => {
       </p>
       <div :class="$style.meta">
         <span data-testid="book-format">EPUB</span>
+        <button
+          :class="$style.infoButton"
+          type="button"
+          :aria-label="t('library.openDetails', { title: book.title })"
+          @click="openDetails"
+        >
+          <Icon name="info" />
+        </button>
         <span
           role="img"
           :aria-label="t('library.progressUnavailable')"
@@ -172,7 +186,32 @@ onUnmounted(() => {
   z-index: 10;
 }
 
-.jbrBook .detailsButton {
+.infoButton {
+  --no-tooltip: true;
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  padding: 4px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--jbr-muted);
+  background: transparent;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--jbr-hover);
+  }
+
+  &:focus-visible {
+    @include controls.focus;
+  }
+}
+
+.jbrBook .readButton {
   // Obsidian otherwise adds a second tooltip from aria-label.
   --no-tooltip: true;
   position: absolute;

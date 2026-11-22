@@ -67,5 +67,25 @@
       "xlarge": "Extra large",
       "huge": "Huge"
     }
+  },
+  "reader": {
+    "label": "Book reader",
+    "open": "Read {title}",
+    "back": "Back to library",
+    "navigation": "Chapter navigation",
+    "previous": "Previous chapter",
+    "next": "Next chapter",
+    "contents": "Contents",
+    "document": "Book content",
+    "loading": "Opening book…",
+    "saving": "Saving position…",
+    "positionWarning": "The saved position could not be restored. Reading starts at the beginning of the chapter or book.",
+    "saveError": "Could not save your reading position. Try again before leaving.",
+    "retrySave": "Retry saving",
+    "leaveWithoutSaving": "Leave without saving",
+    "loadError": "Could not open this book or chapter.",
+    "encrypted": "Encrypted EPUB books are not supported.",
+    "fixedLayout": "Fixed-layout EPUB books are not supported.",
+    "retry": "Try again"
   }
 }

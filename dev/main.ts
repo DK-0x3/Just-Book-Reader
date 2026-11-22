@@ -10,6 +10,8 @@ import { PersistentLibraryCache } from '../src/infrastructure/cache/library-cach
 import { LibraryWorkBudget } from '../src/app/library-work-budget';
 import { PreferencesService } from '../src/app/preferences-service';
 import { createBrowserPreferencesStorage } from './preferences';
+import { ReaderService } from '../src/app/reader-service';
+import { ReaderEngine } from '../src/infrastructure/epub/reader-engine';
 
 const localization = createLocalization('ru');
 const { locale, t } = localization.global;
@@ -21,11 +23,16 @@ const preferences = new PreferencesService(createBrowserPreferencesStorage(),
 void preferences.load();
 const service = shallowRef<LibraryService | null>(new LibraryService(vault, readEpubMetadata, cache, budget));
 const upload = ref<HTMLInputElement>();
+const gallery = shallowRef<InstanceType<typeof GalleryApp>>();
+const reader = new ReaderService(vault, preferences.readingStore, ReaderEngine.open, budget);
 let viewId = 0;
 
-function toggleView(): void {
-  if (service.value) {
-    service.value.destroy();
+async function toggleView(): Promise<void> {
+  const closingService = service.value;
+  if (closingService) {
+    if (await gallery.value?.flushReader() === false) return;
+    if (service.value !== closingService) return;
+    closingService.destroy();
     service.value = null;
   } else {
     service.value = new LibraryService(vault, readEpubMetadata, cache, budget);
@@ -61,7 +68,7 @@ const app = createApp({
         h('button', { onClick: toggleView },
           t(service.value ? 'development.closeView' : 'development.openView')),
       ]),
-      service.value ? h(GalleryApp, { key: viewId, service: service.value, preferences }) : null,
+      service.value ? h(GalleryApp, { key: viewId, ref: gallery, service: service.value, preferences, reader }) : null,
     ]);
   },
 });
@@ -74,10 +81,11 @@ function dispose(): void {
   if (disposed) return;
   disposed = true;
   window.removeEventListener('pagehide', dispose);
+  const saving = gallery.value?.flushReader();
   app.unmount();
   service.value?.destroy();
   void cache.flush();
-  preferences.dispose();
+  void Promise.resolve(saving).finally(() => preferences.flush()).finally(() => preferences.dispose());
 }
 
 window.addEventListener('pagehide', dispose, { once: true });

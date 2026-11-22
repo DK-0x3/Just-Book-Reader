@@ -20,4 +20,5 @@ for (const [directory, record] of Object.entries(lock.packages).sort(([a], [b]) 
   }
   sections.push(`## ${info.name} ${info.version}\n\n${notices.join('\n\n')}`);
 }
-await writeFile('THIRD-PARTY-NOTICES.md', sections.join('\n\n') + '\n');
+const text = sections.join('\n\n').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '');
+await writeFile('THIRD-PARTY-NOTICES.md', text + '\n');

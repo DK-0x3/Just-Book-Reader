@@ -234,7 +234,7 @@ test('all five themes style cards, controls, popups and details consistently', a
     await page.getByRole('combobox', { name: 'Тема', exact: true }).click();
     await expect(page.getByRole('listbox')).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.getByTestId('book-card').first().getByRole('button').click();
+    await page.getByTestId('book-card').first().getByRole('button', { name: /^Сведения/ }).click();
     const dialog = page.getByRole('dialog');
     const colors = await library.evaluate(element => ({ bg: getComputedStyle(element).backgroundColor, text: getComputedStyle(element).color }));
     await expect(dialog).toHaveCSS('background-color', colors.bg);

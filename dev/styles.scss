@@ -59,3 +59,13 @@ body {
     cursor: pointer;
   }
 }
+
+.dev-shell:has(.jbr-gallery[data-reading='true']) {
+  height: 100dvh;
+  min-height: 0;
+
+  > .jbr-gallery {
+    height: auto;
+    min-height: 0;
+  }
+}

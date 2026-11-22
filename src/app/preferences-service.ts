@@ -10,6 +10,8 @@ import {
   type PreferencesStorage,
 } from '../domain/preferences';
 import { readCardSize, readTheme, withCardSize, withTheme } from './preferences';
+import type { ReadingStore } from '../domain/reader';
+import { readPosition, withPosition } from './reading-positions';
 
 type AppearanceKey = keyof GalleryAppearance;
 
@@ -29,6 +31,18 @@ export class PreferencesService {
   private latestRequestIds: Record<AppearanceKey, number> = { theme: 0, cardSize: 0 };
   private saveErrors = new Set<AppearanceKey>();
   private disposed = false;
+  readonly readingStore: ReadingStore = {
+    load: async path => {
+      await this.writeQueue;
+      return readPosition(await this.storage.read(), this.profile, path);
+    },
+    save: (path, position) => {
+      if (this.disposed) return Promise.reject(new Error('preferences-closed'));
+      const write = this.writeQueue.then(() => this.storage.update(data => withPosition(data, this.profile, path, position)));
+      this.writeQueue = write.catch(() => {});
+      return write;
+    },
+  };
 
   constructor(private storage: PreferencesStorage, readonly profile: DeviceProfile) {}
 

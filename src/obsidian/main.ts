@@ -11,15 +11,24 @@ import { createObsidianCacheStorage } from './cache';
 import { LibraryWorkBudget } from '../app/library-work-budget';
 import { PreferencesService } from '../app/preferences-service';
 import { createObsidianPreferencesStorage } from './preferences';
+import { ReaderService } from '../app/reader-service';
+import { ReaderEngine } from '../infrastructure/epub/reader-engine';
 
 const VIEW_TYPE = 'just-book-reader-library';
 
 class GalleryView extends ItemView {
   private vue?: VueApp;
   private service?: LibraryService;
+  private gallery?: InstanceType<typeof GalleryApp>;
+  private closing?: Promise<void>;
 
-  constructor(leaf: WorkspaceLeaf, private cache: PersistentLibraryCache, private budget: LibraryWorkBudget,
-    private preferences: PreferencesService) {
+  constructor(
+    leaf: WorkspaceLeaf,
+    private readonly cache: PersistentLibraryCache,
+    private readonly budget: LibraryWorkBudget,
+    private readonly preferences: PreferencesService,
+    private readonly notifySaveError: () => void,
+  ) {
     super(leaf);
   }
 
@@ -27,30 +36,42 @@ class GalleryView extends ItemView {
     return VIEW_TYPE;
   }
 
-getDisplayText(): string {
+  getDisplayText(): string {
     return 'Just Book Reader';
   }
 
-getIcon(): string {
+  getIcon(): string {
     return 'book-open';
   }
 
   async onOpen(): Promise<void> {
+    this.closing = undefined;
     this.contentEl.empty();
     this.contentEl.addClass('jbr-view-content');
-    this.service = new LibraryService(createObsidianVault(this.app), readEpubMetadata, this.cache, this.budget);
-    this.vue = createApp(GalleryApp, { service: this.service, preferences: this.preferences });
+    const vault = createObsidianVault(this.app);
+    this.service = new LibraryService(vault, readEpubMetadata, this.cache, this.budget);
+    const reader = new ReaderService(vault, this.preferences.readingStore, ReaderEngine.open, this.budget);
+    this.vue = createApp(GalleryApp, { service: this.service, preferences: this.preferences, reader });
     this.vue.use(createLocalization(moment.locale()));
-    this.vue.mount(this.contentEl);
+    this.gallery = this.vue.mount(this.contentEl) as InstanceType<typeof GalleryApp>;
   }
 
-  async onClose(): Promise<void> {
-    this.service?.destroy();
-    this.vue?.unmount();
-    this.vue = undefined;
-    this.service = undefined;
-    this.contentEl.removeClass('jbr-view-content');
-    this.contentEl.empty();
+  onClose(): Promise<void> {
+    return this.closing ??= this.closeGallery();
+  }
+
+  private async closeGallery(): Promise<void> {
+    try {
+      if (await this.gallery?.flushReader() === false) this.notifySaveError();
+    } finally {
+      this.service?.destroy();
+      this.vue?.unmount();
+      this.vue = undefined;
+      this.service = undefined;
+      this.gallery = undefined;
+      this.contentEl.removeClass('jbr-view-content');
+      this.contentEl.empty();
+    }
   }
 }
 
@@ -68,7 +89,10 @@ export default class JustBookReader extends Plugin {
     const preferences = this.preferences = new PreferencesService(createObsidianPreferencesStorage(this.app.vault.adapter, directory),
       Platform.isMobile ? 'mobile' : 'desktop');
     await preferences.load();
-    this.registerView(VIEW_TYPE, leaf => new GalleryView(leaf, cache, this.budget, preferences));
+    this.registerView(VIEW_TYPE, leaf => new GalleryView(
+      leaf, cache, this.budget, preferences,
+      () => new Notice(localization.global.t('reader.saveError')),
+    ));
     const open = () => {
       void this.openGallery().catch(error => {
         console.error('Just Book Reader: unable to open library', error);
@@ -103,10 +127,14 @@ export default class JustBookReader extends Plugin {
   }
 
   onunload(): void {
+    const closing = this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf =>
+      leaf.view instanceof GalleryView ? leaf.view.onClose() : Promise.resolve());
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
-    void this.cache?.flush();
-    this.preferences?.dispose();
-    this.localization?.dispose();
-    this.localization = undefined;
+    void Promise.allSettled(closing).then(async () => {
+      await Promise.allSettled([this.preferences?.flush(), this.cache?.flush()]);
+      this.preferences?.dispose();
+      this.localization?.dispose();
+      this.localization = undefined;
+    });
   }
 }
