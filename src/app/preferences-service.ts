@@ -2,24 +2,34 @@ import {
   isGalleryCardSize,
   isGalleryTheme,
   type DeviceProfile,
-  type GalleryAppearance,
+  type DevicePreferences,
   type GalleryCardSize,
   type GalleryTheme,
   type PreferencesData,
   type PreferencesSnapshot,
   type PreferencesStorage,
 } from '../domain/preferences';
-import { readCardSize, readTheme, withCardSize, withTheme } from './preferences';
+import { defaultReaderSettings, type ReaderSettings } from '../domain/reader-settings';
 import type { ReadingStore } from '../domain/reader';
+import {
+  parseReaderSettings,
+  readCardSize,
+  readReaderSettings,
+  readTheme,
+  withCardSize,
+  withReaderSettings,
+  withTheme,
+} from './preferences';
 import { readPosition, withPosition } from './reading-positions';
 
-type AppearanceKey = keyof GalleryAppearance;
+type PreferenceKey = keyof DevicePreferences;
 
 /** One host owns this queue; views only subscribe and request changes. */
 export class PreferencesService {
   private state: PreferencesSnapshot = {
     theme: 'obsidian',
     cardSize: 'medium',
+    reader: defaultReaderSettings,
     loading: true,
     saving: false,
   };
@@ -27,9 +37,10 @@ export class PreferencesService {
   private loading?: Promise<void>;
   private writeQueue = Promise.resolve();
   private pendingWriteCount = 0;
-  private confirmedAppearance: GalleryAppearance = { theme: 'obsidian', cardSize: 'medium' };
-  private latestRequestIds: Record<AppearanceKey, number> = { theme: 0, cardSize: 0 };
-  private saveErrors = new Set<AppearanceKey>();
+  private confirmed: DevicePreferences = { theme: 'obsidian', cardSize: 'medium', reader: defaultReaderSettings };
+  private latestRequestIds: Record<PreferenceKey, number> = { theme: 0, cardSize: 0, reader: 0 };
+  private saveErrors = new Set<PreferenceKey>();
+  private readerLoadFailed = false;
   private disposed = false;
   readonly readingStore: ReadingStore = {
     load: async path => {
@@ -66,16 +77,24 @@ export class PreferencesService {
   private async read(): Promise<void> {
     try {
       const data = await this.storage.read();
-      this.confirmedAppearance = {
+      let reader = defaultReaderSettings;
+      try {
+        reader = readReaderSettings(data, this.profile);
+      } catch {
+        this.readerLoadFailed = true;
+      }
+      this.confirmed = {
         theme: readTheme(data, this.profile),
         cardSize: readCardSize(data, this.profile),
+        reader,
       };
       this.publish({
         ...this.state,
-        theme: this.latestRequestIds.theme ? this.state.theme : this.confirmedAppearance.theme,
-        cardSize: this.latestRequestIds.cardSize ? this.state.cardSize : this.confirmedAppearance.cardSize,
+        theme: this.latestRequestIds.theme ? this.state.theme : this.confirmed.theme,
+        cardSize: this.latestRequestIds.cardSize ? this.state.cardSize : this.confirmed.cardSize,
+        reader: this.latestRequestIds.reader ? this.state.reader : this.confirmed.reader,
         loading: false,
-        error: undefined,
+        error: this.preferenceError(),
       });
     } catch {
       this.publish({ ...this.state, loading: false, error: 'load' });
@@ -92,9 +111,24 @@ export class PreferencesService {
     return this.update('cardSize', cardSize, data => withCardSize(data, this.profile, cardSize));
   }
 
-  private update<Key extends AppearanceKey>(
+  setReaderSettings(settings: ReaderSettings): Promise<boolean> {
+    let validated: ReaderSettings;
+    try {
+      validated = parseReaderSettings(settings);
+    } catch {
+      return Promise.resolve(false);
+    }
+    return this.update('reader', validated, data => withReaderSettings(data, this.profile, validated));
+  }
+
+  private preferenceError(): PreferencesSnapshot['error'] {
+    if (this.saveErrors.size) return 'save';
+    return this.readerLoadFailed ? 'load' : undefined;
+  }
+
+  private update<Key extends PreferenceKey>(
     key: Key,
-    value: GalleryAppearance[Key],
+    value: DevicePreferences[Key],
     change: (data: unknown) => PreferencesData,
   ): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
@@ -105,26 +139,27 @@ export class PreferencesService {
       ...this.state,
       [key]: value,
       saving: true,
-      error: this.saveErrors.size ? 'save' : undefined,
+      error: this.preferenceError(),
     });
     const write = this.writeQueue.then(async () => {
       await this.load();
       let saved = false;
       try {
         await this.storage.update(change);
-        this.confirmedAppearance = { ...this.confirmedAppearance, [key]: value };
+        if (key === 'reader') this.readerLoadFailed = false;
+        this.confirmed = { ...this.confirmed, [key]: value };
         saved = true;
       } catch {
         if (requestId === this.latestRequestIds[key]) {
           this.saveErrors.add(key);
-          this.publish({ ...this.state, [key]: this.confirmedAppearance[key] });
+          this.publish({ ...this.state, [key]: this.confirmed[key] });
         }
       } finally {
         this.pendingWriteCount--;
         this.publish({
           ...this.state,
           saving: this.pendingWriteCount > 0,
-          error: this.saveErrors.size ? 'save' : undefined,
+          error: this.preferenceError(),
         });
       }
       return saved;

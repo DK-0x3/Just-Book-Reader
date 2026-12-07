@@ -6,6 +6,13 @@ import {
   type GalleryTheme,
   type PreferencesData,
 } from '../domain/preferences';
+import {
+  defaultReaderSettings,
+  isReaderFont,
+  isReadingMode,
+  validTypographyValue,
+  type ReaderSettings,
+} from '../domain/reader-settings';
 
 export function isRecord(value: unknown): value is PreferencesData {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -66,4 +73,37 @@ export function withTheme(data: unknown, profile: DeviceProfile, theme: GalleryT
 export function withCardSize(data: unknown, profile: DeviceProfile, cardSize: GalleryCardSize): PreferencesData {
   if (!isGalleryCardSize(cardSize)) throw new Error('invalid-card-size');
   return withSettings(data, profile, { galleryCardSize: cardSize });
+}
+
+export function parseReaderSettings(value: unknown): ReaderSettings {
+  if (!isRecord(value)) throw new Error('invalid-reader-settings');
+  const { mode, font, fontSize, lineHeight, margin } = value;
+  if (
+    !isReadingMode(mode)
+    || !isReaderFont(font)
+    || !validTypographyValue('fontSize', fontSize)
+    || !validTypographyValue('lineHeight', lineHeight)
+    || !validTypographyValue('margin', margin)
+  ) {
+    throw new Error('invalid-reader-settings');
+  }
+  return { mode, font, fontSize, lineHeight, margin };
+}
+
+function storedReaderSettings(value: unknown): ReaderSettings {
+  if (value === undefined) return defaultReaderSettings;
+  if (!isRecord(value)) throw new Error('invalid-reader-settings');
+  return parseReaderSettings({ ...defaultReaderSettings, ...value });
+}
+
+export function readReaderSettings(data: unknown, profile: DeviceProfile): ReaderSettings {
+  return storedReaderSettings(profileData(validatePreferences(data), profile).readerSettings);
+}
+
+export function withReaderSettings(data: unknown, profile: DeviceProfile, settings: ReaderSettings): PreferencesData {
+  const previous = profileData(validatePreferences(data), profile).readerSettings;
+  storedReaderSettings(previous);
+  return withSettings(data, profile, {
+    readerSettings: { ...(isRecord(previous) ? previous : {}), ...parseReaderSettings(settings) },
+  });
 }

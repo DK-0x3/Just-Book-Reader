@@ -1,3 +1,5 @@
+import type { ReaderSettings } from './reader-settings';
+
 export const galleryThemes = ['obsidian', 'dark', 'light', 'sepia', 'eink'] as const;
 export type GalleryTheme = (typeof galleryThemes)[number];
 export const galleryCardSizes = ['small', 'medium', 'large', 'xlarge', 'huge'] as const;
@@ -24,7 +26,11 @@ export interface PreferencesStorage {
   update(change: (data: unknown) => PreferencesData): Promise<void>;
 }
 
-export interface PreferencesSnapshot extends GalleryAppearance {
+export interface DevicePreferences extends GalleryAppearance {
+  readonly reader: ReaderSettings;
+}
+
+export interface PreferencesSnapshot extends DevicePreferences {
   readonly loading: boolean;
   readonly saving: boolean;
   readonly error?: 'load' | 'save';

@@ -8,6 +8,7 @@ import { filterBooks, type Book, type BookSort, type LibrarySnapshot } from '../
 import BookCard from './BookCard.vue';
 import BookDetails from './BookDetails.vue';
 import ReaderView from './ReaderView.vue';
+import SettingsModal from './SettingsModal.vue';
 import SelectMenu from './SelectMenu.vue';
 import Icon from './Icon.vue';
 import {
@@ -16,6 +17,7 @@ import {
   isGalleryCardSize,
   isGalleryTheme,
 } from '../domain/preferences';
+import { typographyLimits, type ReaderSettings, type TypographySetting } from '../domain/reader-settings';
 
 const props = defineProps<{
   service: LibraryService;
@@ -45,6 +47,8 @@ const searchInput = ref<HTMLInputElement>();
 const selectedPath = ref<string>();
 const readingBook = shallowRef<Book>();
 const readerView = ref<InstanceType<typeof ReaderView>>();
+const settingsOpen = ref(false);
+let settingsTrigger: HTMLButtonElement | undefined;
 const orderedPaths = ref<string[]>([]);
 const books = computed(() => {
   const byPath = new Map(snapshot.value.books.map(book => [book.path, book]));
@@ -70,6 +74,17 @@ function changeTheme(value: string): void {
 
 function changeCardSize(value: string): void {
   if (isGalleryCardSize(value)) void preferences.setCardSize(value);
+}
+
+function changeReaderSettings(patch: Partial<ReaderSettings>): void {
+  void preferences.setReaderSettings({ ...preferences.snapshot().reader, ...patch });
+}
+
+function stepReaderSetting(key: TypographySetting, direction: -1 | 1): void {
+  const { min, max, step } = typographyLimits[key];
+  const current = preferences.snapshot().reader[key];
+  const next = Number((current + direction * step).toFixed(2));
+  changeReaderSettings({ [key]: Math.min(max, Math.max(min, next)) });
 }
 
 function changeSort(value: string): void {
@@ -144,6 +159,23 @@ function flushReader(): Promise<boolean> {
   return readerView.value?.flush() ?? Promise.resolve(true);
 }
 
+function openSettings(trigger: HTMLButtonElement): void {
+  settingsTrigger = trigger;
+  settingsOpen.value = true;
+}
+
+function gallerySettings(event: MouseEvent): void {
+  openSettings(event.currentTarget as HTMLButtonElement);
+}
+
+function closeSettings(): void {
+  settingsOpen.value = false;
+  void nextTick(() => {
+    settingsTrigger?.focus({ preventScroll: true });
+    settingsTrigger = undefined;
+  });
+}
+
 defineExpose({ flushReader });
 
 watch(selectedBook, book => {
@@ -185,6 +217,9 @@ onUnmounted(() => {
           <h1 :class="$style.title">{{ t('library.title') }}</h1>
         </div>
         <div :class="$style.actions">
+          <button :class="$style.control" type="button" @click="gallerySettings">
+            <Icon name="settings" />{{ t('settings.title') }}
+          </button>
           <div :class="[$style.field, $style.theme]">
             <span :class="$style.label">
               {{ t('appearance.theme') }}
@@ -326,8 +361,11 @@ onUnmounted(() => {
       :file="readingBook"
       :title="readingBook.title"
       :theme="appearance.theme"
+      :settings="appearance.reader"
+      :settings-visible="settingsOpen"
       :service="reader"
       @close="closeReader"
+      @settings="openSettings"
     />
     <BookDetails
       v-if="selectedBook"
@@ -335,6 +373,15 @@ onUnmounted(() => {
       :book="selectedBook"
       @close="closeDetails"
       @retry="retryMetadata"
+    />
+    <SettingsModal
+      v-if="settingsOpen"
+      :preferences="appearance"
+      @close="closeSettings"
+      @reader-change="changeReaderSettings"
+      @reader-step="stepReaderSetting"
+      @theme-change="changeTheme"
+      @card-size-change="changeCardSize"
     />
   </section>
 </template>

@@ -14,8 +14,8 @@ body {
   box-sizing: border-box;
   max-width: 800px;
   margin: 0 auto !important;
-  padding: 28px clamp(18px, 5vw, 48px) 48px !important;
-  font: 18px/1.7 var(--jbr-reader-font) !important;
+  padding: var(--jbr-reader-margin) min(var(--jbr-reader-margin), 15vw) !important;
+  font: var(--jbr-reader-size)/var(--jbr-reader-line-height) var(--jbr-reader-font) !important;
   overflow-wrap: anywhere;
 }
 
@@ -23,6 +23,35 @@ body * {
   max-width: 100%;
   color: inherit !important;
   background: transparent !important;
+}
+
+body :where(p, li, li > span, p > span, blockquote, blockquote > span) {
+  font: inherit !important;
+}
+
+html[data-jbr-flow='pages'],
+html[data-jbr-flow='embedded'] {
+  overflow: hidden;
+}
+
+html[data-jbr-flow='embedded'] body {
+  display: flow-root;
+}
+
+html[data-jbr-flow='pages'] body {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  margin: 0 !important;
+  padding: var(--jbr-reader-margin) !important;
+  column-count: 1;
+  column-gap: calc(2 * var(--jbr-reader-margin));
+  column-fill: auto;
+}
+
+html[data-jbr-flow='pages'] :where(img, svg) {
+  max-height: calc(100vh - 2 * var(--jbr-reader-margin));
+  break-inside: avoid;
 }
 
 img, svg {

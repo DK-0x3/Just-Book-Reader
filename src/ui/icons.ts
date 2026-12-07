@@ -1,7 +1,13 @@
 export const iconPaths = {
+  settings: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
+  plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   back: 'm12 5-7 7 7 7M5 12h15',
   info: 'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   chevronDown: 'm6 9 6 6 6-6',
+  chevronRight: 'm9 6 6 6-6 6',
+  list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
+  locate: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM12 2v2m0 16v2M2 12h2m16 0h2',
   check: 'm5 12 4 4L19 6',
   palette: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1 1 0 0 1 .5-1.8H17a4 4 0 0 0 4-4c0-4.7-4-8.5-9-8.5ZM7.5 10h.01M10 6.5h.01M15 6.5h.01M17.5 10h.01',
   sort: 'M4 6h16M7 12h10M10 18h4',

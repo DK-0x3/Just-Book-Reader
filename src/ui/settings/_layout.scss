@@ -1,0 +1,19 @@
+@use '../controls';
+
+@mixin field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(116px, 48%);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding-block: 5px;
+}
+
+@mixin iconButton {
+  @include controls.control;
+  --no-tooltip: true;
+  width: 34px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+}

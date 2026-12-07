@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DataAdapter } from 'obsidian';
-import { readCardSize, readTheme, withCardSize, withTheme } from '../src/app/preferences';
+import { readCardSize, readReaderSettings, readTheme, withCardSize, withReaderSettings, withTheme } from '../src/app/preferences';
 import { PreferencesService } from '../src/app/preferences-service';
 import { createObsidianPreferencesStorage } from '../src/obsidian/preferences';
 import {
@@ -9,6 +9,7 @@ import {
   type GalleryTheme,
   type PreferencesStorage,
 } from '../src/domain/preferences';
+import { defaultReaderSettings, type ReaderSettings } from '../src/domain/reader-settings';
 
 function memoryStorage(initial?: unknown) {
   let data = initial;
@@ -77,7 +78,10 @@ describe('host preference service', () => {
     const stop = service.subscribe(listener);
     await Promise.all([service.load(), service.load()]);
     expect(s.storage.read).toHaveBeenCalledOnce();
-    expect(service.snapshot()).toEqual({ theme: 'eink', cardSize: 'medium', loading: false, saving: false, error: undefined });
+    expect(service.snapshot()).toEqual({
+      theme: 'eink', cardSize: 'medium', reader: defaultReaderSettings,
+      loading: false, saving: false, error: undefined,
+    });
     stop();
     const calls = listener.mock.calls.length;
     await service.setTheme('sepia');
@@ -234,6 +238,56 @@ describe('host preference service', () => {
     expect(await service.setTheme('light')).toBe(false);
     expect(listener).toHaveBeenCalledTimes(calls);
     expect(readTheme(s.data(), 'desktop')).toBe('dark');
+  });
+});
+
+describe('reader preferences', () => {
+  it('loads older profiles and preserves unknown fields and the other device on save', () => {
+    const mobile = { readerSettings: { mode: 'scroll', fontSize: 20 } };
+    const old = { schemaVersion: 1, profiles: {
+      desktop: { galleryTheme: 'sepia', readerSettings: { future: true } }, mobile,
+    } };
+    expect(readReaderSettings(old, 'desktop')).toEqual(defaultReaderSettings);
+    const next = withReaderSettings(old, 'desktop', { ...defaultReaderSettings, mode: 'pages', margin: 16 });
+    expect(readReaderSettings(next, 'desktop')).toMatchObject({ mode: 'pages', margin: 16 });
+    expect(next).toMatchObject({ profiles: {
+      desktop: { galleryTheme: 'sepia', readerSettings: { future: true } }, mobile,
+    } });
+  });
+
+  it('rejects invalid values and keeps unreadable stored settings intact', async () => {
+    const bad = { schemaVersion: 1, profiles: { desktop: { readerSettings: { fontSize: -2, mode: 'future' } } } };
+    const s = memoryStorage(bad);
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    expect(service.snapshot()).toMatchObject({ reader: defaultReaderSettings, error: 'load' });
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, margin: Infinity })).toBe(false);
+    expect(await service.setReaderSettings({ mode: 'pages' } as ReaderSettings)).toBe(false);
+    expect(s.storage.update).not.toHaveBeenCalled();
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, mode: 'pages' })).toBe(false);
+    expect(s.data()).toEqual(bad);
+    expect(await service.setTheme('sepia')).toBe(true);
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', error: 'save' });
+  });
+
+  it('keeps the loading warning for corrupt reading settings after updating the theme', async () => {
+    const badReaderSettings = { fontSize: -2 };
+    const s = memoryStorage({ schemaVersion: 1, profiles: { desktop: { readerSettings: badReaderSettings } } });
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    expect(await service.setTheme('eink')).toBe(true);
+    expect(service.snapshot()).toMatchObject({ theme: 'eink', error: 'load' });
+    expect(s.data()).toMatchObject({ profiles: { desktop: { readerSettings: badReaderSettings } } });
+  });
+
+  it('rolls back to the last saved typography if a later choice fails', async () => {
+    const s = memoryStorage();
+    vi.mocked(s.storage.update).mockRejectedValueOnce(new Error('write failed'));
+    const service = new PreferencesService(s.storage, 'desktop');
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, font: 'mono' })).toBe(false);
+    expect(service.snapshot().reader).toEqual(defaultReaderSettings);
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, font: 'sans' })).toBe(true);
+    expect(readReaderSettings(s.data(), 'desktop').font).toBe('sans');
   });
 });
 

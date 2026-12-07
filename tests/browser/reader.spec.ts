@@ -65,8 +65,10 @@ test('reads local images and styles, navigates links and contents and returns fo
   await page.keyboard.press('Enter');
   await expect(frame.locator('#one')).toBeVisible();
   await expect(page.getByTestId('reader')).toHaveAttribute('aria-busy', 'false');
-  await page.getByRole('combobox', { name: 'Contents', exact: true }).click();
-  await page.getByRole('option', { name: 'Second chapter', exact: true }).click();
+  await page.getByRole('button', { name: 'Contents', exact: true }).click();
+  const contents = page.getByRole('navigation', { name: 'Contents', exact: true });
+  await contents.getByRole('button', { name: 'Expand First chapter', exact: true }).click();
+  await contents.getByRole('button', { name: 'Second chapter', exact: true }).click();
   await expect(frame.locator('#two')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Next chapter', exact: true })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('reader-wide.png') });

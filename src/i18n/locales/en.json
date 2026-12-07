@@ -76,6 +76,12 @@
     "previous": "Previous chapter",
     "next": "Next chapter",
     "contents": "Contents",
+    "closeContents": "Close contents",
+    "locateSection": "Show current section",
+    "searchContents": "Search sections",
+    "expandSection": "Expand {title}",
+    "collapseSection": "Collapse {title}",
+    "noSections": "No matching sections.",
     "document": "Book content",
     "loading": "Opening book…",
     "saving": "Saving position…",
@@ -86,6 +92,31 @@
     "loadError": "Could not open this book or chapter.",
     "encrypted": "Encrypted EPUB books are not supported.",
     "fixedLayout": "Fixed-layout EPUB books are not supported.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "previousPage": "Previous page",
+    "nextPage": "Next page"
+  },
+  "settings": {
+    "title": "Settings",
+    "reading": "Reading",
+    "mode": "Reading mode",
+    "font": "Font",
+    "fontSize": "Text size",
+    "lineHeight": "Line spacing",
+    "margin": "Margins",
+    "appearance": "Appearance",
+    "increase": "Increase {setting}",
+    "decrease": "Decrease {setting}",
+    "modes": {
+      "chapters": "By chapter",
+      "pages": "Pages",
+      "scroll": "Continuous scroll"
+    },
+    "fonts": {
+      "default": "Default",
+      "serif": "Serif",
+      "sans": "Sans serif",
+      "mono": "Monospace"
+    }
   }
 }
