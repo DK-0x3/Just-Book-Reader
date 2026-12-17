@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DataAdapter } from 'obsidian';
-import { readCardSize, readReaderSettings, readTheme, withCardSize, withReaderSettings, withTheme } from '../src/app/preferences';
+import {
+  readCardSize,
+  readReaderSettings,
+  readSort,
+  readTheme,
+  withCardSize,
+  withReaderSettings,
+  withSort,
+  withTheme,
+} from '../src/app/preferences';
 import { PreferencesService } from '../src/app/preferences-service';
 import { createObsidianPreferencesStorage } from '../src/obsidian/preferences';
 import {
@@ -79,7 +88,7 @@ describe('host preference service', () => {
     await Promise.all([service.load(), service.load()]);
     expect(s.storage.read).toHaveBeenCalledOnce();
     expect(service.snapshot()).toEqual({
-      theme: 'eink', cardSize: 'medium', reader: defaultReaderSettings,
+      theme: 'eink', cardSize: 'medium', sort: 'title', reader: defaultReaderSettings,
       loading: false, saving: false, error: undefined,
     });
     stop();
@@ -242,14 +251,35 @@ describe('host preference service', () => {
 });
 
 describe('reader preferences', () => {
+  it.each([
+    ['chapters', 'chapters', 'scroll'],
+    ['pages', 'book', 'pages'],
+    ['scroll', 'book', 'scroll'],
+  ] as const)('maps legacy %s to %s / %s and replaces it on the next reader settings write', (mode, scope, navigation) => {
+    const stored = { mode, fontSize: 20, custom: true };
+    const mobile = { readerSettings: { mode: 'pages' }, gallerySort: 'author' };
+    const source = { schemaVersion: 1, keep: 42, profiles: { desktop: { readerSettings: stored }, mobile } };
+    const settings = { ...defaultReaderSettings, scope, navigation, fontSize: 20 };
+
+    expect(readReaderSettings(source, 'desktop')).toEqual(settings);
+    expect(withSort(source, 'desktop', 'author').profiles).toEqual({
+      desktop: { readerSettings: stored, gallerySort: 'author' }, mobile,
+    });
+    expect(withReaderSettings(source, 'desktop', { ...settings, alignment: 'center' })).toEqual({
+      ...source,
+      profiles: { desktop: { readerSettings: { ...settings, alignment: 'center', custom: true } }, mobile },
+    });
+    expect(source.profiles.desktop.readerSettings).toBe(stored);
+  });
+
   it('loads older profiles and preserves unknown fields and the other device on save', () => {
     const mobile = { readerSettings: { mode: 'scroll', fontSize: 20 } };
     const old = { schemaVersion: 1, profiles: {
       desktop: { galleryTheme: 'sepia', readerSettings: { future: true } }, mobile,
     } };
     expect(readReaderSettings(old, 'desktop')).toEqual(defaultReaderSettings);
-    const next = withReaderSettings(old, 'desktop', { ...defaultReaderSettings, mode: 'pages', margin: 16 });
-    expect(readReaderSettings(next, 'desktop')).toMatchObject({ mode: 'pages', margin: 16 });
+    const next = withReaderSettings(old, 'desktop', { ...defaultReaderSettings, navigation: 'pages', margin: 16 });
+    expect(readReaderSettings(next, 'desktop')).toMatchObject({ scope: 'chapters', navigation: 'pages', margin: 16 });
     expect(next).toMatchObject({ profiles: {
       desktop: { galleryTheme: 'sepia', readerSettings: { future: true } }, mobile,
     } });
@@ -262,12 +292,25 @@ describe('reader preferences', () => {
     await service.load();
     expect(service.snapshot()).toMatchObject({ reader: defaultReaderSettings, error: 'load' });
     expect(await service.setReaderSettings({ ...defaultReaderSettings, margin: Infinity })).toBe(false);
-    expect(await service.setReaderSettings({ mode: 'pages' } as ReaderSettings)).toBe(false);
+    expect(await service.setReaderSettings({ navigation: 'pages' } as ReaderSettings)).toBe(false);
     expect(s.storage.update).not.toHaveBeenCalled();
-    expect(await service.setReaderSettings({ ...defaultReaderSettings, mode: 'pages' })).toBe(false);
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, navigation: 'pages' })).toBe(false);
     expect(s.data()).toEqual(bad);
     expect(await service.setTheme('sepia')).toBe(true);
     expect(service.snapshot()).toMatchObject({ theme: 'sepia', error: 'save' });
+  });
+
+  it.each([
+    { scope: 'future' },
+    { navigation: 'future' },
+    { alignment: 'future' },
+  ])('refuses invalid reader settings: %j', async patch => {
+    const s = memoryStorage();
+    const service = new PreferencesService(s.storage, 'desktop');
+    expect(await service.setReaderSettings({ ...defaultReaderSettings, ...patch } as ReaderSettings)).toBe(false);
+    expect(s.storage.update).not.toHaveBeenCalled();
+    const data = { schemaVersion: 1, profiles: { desktop: { readerSettings: patch } } };
+    expect(() => withReaderSettings(data, 'desktop', defaultReaderSettings)).toThrow('invalid-reader-settings');
   });
 
   it('keeps the loading warning for corrupt reading settings after updating the theme', async () => {
@@ -288,6 +331,47 @@ describe('reader preferences', () => {
     expect(service.snapshot().reader).toEqual(defaultReaderSettings);
     expect(await service.setReaderSettings({ ...defaultReaderSettings, font: 'sans' })).toBe(true);
     expect(readReaderSettings(s.data(), 'desktop').font).toBe('sans');
+  });
+});
+
+describe('gallery sort preferences', () => {
+  it('defaults to title and reloads sort independently for the two device profiles', async () => {
+    const source = {
+      schemaVersion: 1,
+      custom: true,
+      profiles: { desktop: { galleryTheme: 'sepia' }, mobile: { galleryTheme: 'eink', keep: 42 } },
+    };
+    const s = memoryStorage(source);
+    const desktop = new PreferencesService(s.storage, 'desktop');
+    const mobile = new PreferencesService(s.storage, 'mobile');
+    await desktop.load();
+    expect(desktop.snapshot().sort).toBe('title');
+    expect(await desktop.setSort('author')).toBe(true);
+    await mobile.load();
+    expect(mobile.snapshot().sort).toBe('title');
+    expect(readSort(s.data(), 'desktop')).toBe('author');
+    expect(s.data()).toEqual({
+      ...source, profiles: {
+        ...source.profiles, desktop: { ...source.profiles.desktop, gallerySort: 'author' },
+      },
+    });
+    const reopenedDesktop = new PreferencesService(s.storage, 'desktop');
+    await reopenedDesktop.load();
+    expect(reopenedDesktop.snapshot().sort).toBe('author');
+  });
+
+  it('preserves invalid stored sort while still loading and updating appearance', async () => {
+    const invalid = { schemaVersion: 1, profiles: { desktop: { galleryTheme: 'sepia', gallerySort: 'future' } } };
+    const s = memoryStorage(invalid);
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+
+    expect(service.snapshot()).toMatchObject({ sort: 'title', theme: 'sepia', error: 'load' });
+    expect(await service.setTheme('eink')).toBe(true);
+    expect(service.snapshot()).toMatchObject({ sort: 'title', theme: 'eink', error: 'load' });
+    expect(await service.setSort('author')).toBe(false);
+    expect(service.snapshot()).toMatchObject({ sort: 'title', theme: 'eink', error: 'save' });
+    expect(s.data()).toMatchObject({ profiles: { desktop: { gallerySort: 'future', galleryTheme: 'eink' } } });
   });
 });
 
@@ -379,7 +463,7 @@ describe('card size preference format', () => {
 });
 
 describe('shared appearance queue', () => {
-  it('merges rapid size and theme requests without losing either latest choice', async () => {
+  it('merges rapid size, sort and theme requests without losing any latest choice', async () => {
     const s = memoryStorage();
     const gate = deferred();
     const update = s.storage.update;
@@ -390,12 +474,19 @@ describe('shared appearance queue', () => {
     });
     const service = new PreferencesService(s.storage, 'desktop');
     await service.load();
-    const requests = [service.setCardSize('large'), service.setTheme('sepia'), service.setCardSize('huge')];
-    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', saving: true });
+    const requests = [
+      service.setCardSize('large'),
+      service.setSort('author'),
+      service.setTheme('sepia'),
+      service.setCardSize('huge'),
+    ];
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', sort: 'author', saving: true });
     gate.resolve();
-    expect(await Promise.all(requests)).toEqual([true, true, true]);
-    expect(s.data()).toEqual({ schemaVersion: 1, profiles: { desktop: { galleryCardSize: 'huge', galleryTheme: 'sepia' } } });
-    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', saving: false });
+    expect(await Promise.all(requests)).toEqual([true, true, true, true]);
+    expect(s.data()).toEqual({
+      schemaVersion: 1, profiles: { desktop: { galleryCardSize: 'huge', gallerySort: 'author', galleryTheme: 'sepia' } },
+    });
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', cardSize: 'huge', sort: 'author', saving: false });
     service.dispose();
   });
 

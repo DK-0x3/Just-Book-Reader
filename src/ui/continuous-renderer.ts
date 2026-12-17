@@ -201,6 +201,13 @@ export class ContinuousRenderer implements ReaderViewport {
     return slot.renderer.capture(offset) ?? this.lastCfi;
   }
 
+  atBookEnd(): boolean {
+    const slot = this.visibleSlot();
+    if (this.restoring || !slot?.ready || slot.index !== this.book.chapters.length - 1) return false;
+    const bottom = this.scrollport.getBoundingClientRect().top + this.scrollport.clientHeight;
+    return slot.frame.getBoundingClientRect().bottom <= bottom + 1;
+  }
+
   private report(): void {
     this.active = this.visibleSlot();
     const cfi = this.capture();

@@ -310,7 +310,7 @@ test('an unsupported saved size cannot be replaced by changing size or theme', a
   expect(await page.evaluate(key => localStorage.getItem(key), preferencesKey)).toBe(raw);
 });
 
-test('cards show a static unknown progress placeholder and keep file paths in details', async ({ page }, testInfo) => {
+test('cards without a saved position show unknown progress and keep file paths in details', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.goto('/');
   await loadBooks(page);
@@ -320,7 +320,9 @@ test('cards show a static unknown progress placeholder and keep file paths in de
   await expect(cards.getByRole('img', { name: 'Прогресс чтения пока недоступен', exact: true })).toHaveCount(6);
   await expect(cards.getByRole('progressbar')).toHaveCount(0);
   await expect(cards.getByText('book-0.epub', { exact: true })).toHaveCount(0);
-  await cards.first().getByRole('button', { name: /^Сведения/ }).click();
+  const details = cards.first().getByRole('button', { name: /^Сведения/ });
+  await details.focus();
+  await details.click();
   await expect(page.getByRole('dialog').getByText('book-0.epub', { exact: true })).toHaveCount(2);
   await page.keyboard.press('Escape');
   await page.getByLabel('Язык').selectOption('en');

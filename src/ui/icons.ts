@@ -4,6 +4,7 @@ export const iconPaths = {
   minus: 'M5 12h14',
   back: 'm12 5-7 7 7 7M5 12h15',
   info: 'M12 11v6m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
   chevronDown: 'm6 9 6 6 6-6',
   chevronRight: 'm9 6 6 6-6 6',
   list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',

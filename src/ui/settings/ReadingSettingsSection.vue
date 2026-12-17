@@ -2,10 +2,14 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
+  isReaderAlignment,
   isReaderFont,
-  isReadingMode,
+  isReadingNavigation,
+  isReadingScope,
+  readerAlignments,
   readerFonts,
-  readingModes,
+  readingNavigations,
+  readingScopes,
   typographyLimits,
   type ReaderSettings,
   type TypographySetting,
@@ -21,17 +25,33 @@ const emit = defineEmits<{
 }>();
 const { t, n } = useI18n({ useScope: 'global' });
 const metrics = Object.keys(typographyLimits) as TypographySetting[];
-const modes = computed(() => readingModes.map(value => ({
+const scopes = computed(() => readingScopes.map(value => ({
   value,
-  label: t(`settings.modes.${value}`),
+  label: t(`settings.scopes.${value}`),
+})));
+const navigations = computed(() => readingNavigations.map(value => ({
+  value,
+  label: t(`settings.navigations.${value}`),
+})));
+const alignments = computed(() => readerAlignments.map(value => ({
+  value,
+  label: t(`settings.alignments.${value}`),
 })));
 const fonts = computed(() => readerFonts.map(value => ({
   value,
   label: t(`settings.fonts.${value}`),
 })));
 
-function chooseMode(value: string): void {
-  if (isReadingMode(value)) emit('change', { mode: value });
+function chooseScope(value: string): void {
+  if (isReadingScope(value)) emit('change', { scope: value });
+}
+
+function chooseNavigation(value: string): void {
+  if (isReadingNavigation(value)) emit('change', { navigation: value });
+}
+
+function chooseAlignment(value: string): void {
+  if (isReaderAlignment(value)) emit('change', { alignment: value });
 }
 
 function chooseFont(value: string): void {
@@ -41,11 +61,25 @@ function chooseFont(value: string): void {
 
 <template>
   <SettingsSelectField
-    :label="t('settings.mode')"
-    :value="settings.mode"
-    :options="modes"
+    :label="t('settings.scope')"
+    :value="settings.scope"
+    :options="scopes"
     stack-on-narrow
-    @change="chooseMode"
+    @change="chooseScope"
+  />
+  <SettingsSelectField
+    :label="t('settings.navigation')"
+    :value="settings.navigation"
+    :options="navigations"
+    stack-on-narrow
+    @change="chooseNavigation"
+  />
+  <SettingsSelectField
+    :label="t('settings.alignment')"
+    :value="settings.alignment"
+    :options="alignments"
+    stack-on-narrow
+    @change="chooseAlignment"
   />
   <SettingsSelectField
     :label="t('settings.font')"

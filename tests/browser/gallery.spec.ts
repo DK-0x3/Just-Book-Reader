@@ -37,13 +37,127 @@ test('searches known titles and authors, sorts, clears search and distinguishes 
   await expect(titles).toHaveText(['Атлас', 'Ёжик', 'Йога']);
 });
 
+test('restores the saved sort on reload independently for desktop and mobile', async ({ page }) => {
+  const files = [
+    { name: 'a.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Атлас', authors: ['Яна'] }) },
+    { name: 'b.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Буря', authors: ['Алиса'] }) },
+  ];
+  const titles = page.getByTestId('book-card').getByRole('heading');
+  const sort = page.getByRole('combobox', { name: 'Сортировать по', exact: true });
+  const filesInput = page.getByLabel('Выбрать EPUB');
+  const refresh = page.getByRole('button', { name: 'Обновить', exact: true });
+  const savedSort = (device: string) => page.evaluate(device => JSON.parse(
+    localStorage.getItem('just-book-reader-preferences') ?? '{}',
+  ).profiles?.[device]?.gallerySort, device);
+
+  await page.goto('/');
+  await filesInput.setInputFiles(files);
+  await expect(titles).toHaveText(['Атлас', 'Буря']);
+  await sort.click();
+  await page.getByRole('option', { name: 'Автору', exact: true }).click();
+  await expect(titles).toHaveText(['Буря', 'Атлас']);
+  await expect.poll(() => savedSort('desktop')).toBe('author');
+
+  await page.reload();
+  await expect(sort).toHaveText('Автору');
+  await filesInput.setInputFiles(files);
+  await refresh.click();
+  await expect(titles).toHaveText(['Буря', 'Атлас']);
+
+  await page.goto('/?device=mobile');
+  await expect(sort).toHaveText('Названию');
+  await filesInput.setInputFiles(files);
+  await refresh.click();
+  await expect(titles).toHaveText(['Атлас', 'Буря']);
+  await sort.click();
+  await page.getByRole('option', { name: 'Автору', exact: true }).click();
+  await expect(titles).toHaveText(['Буря', 'Атлас']);
+  await sort.click();
+  await page.getByRole('option', { name: 'Названию', exact: true }).click();
+  await expect(titles).toHaveText(['Атлас', 'Буря']);
+  await expect.poll(() => savedSort('mobile')).toBe('title');
+  await page.reload();
+  await expect(sort).toHaveText('Названию');
+
+  await page.goto('/');
+  await expect(sort).toHaveText('Автору');
+});
+
+test('cards load only progress for the active profile and matching file stats without hashing EPUBs', async ({ page }) => {
+  const buffer = await makeEpub({ title: 'Атлас' });
+  const fileSize = buffer.length;
+  const fileMtime = 1_700_000_000_000;
+  const position = { fingerprint: `stat:${fileSize}:${fileMtime}`, cfi: 'epubcfi(/6/2!/4/2/1:11)' };
+  const stored = { ...position, fileSize, fileMtime, progress: 47.4 };
+  const data = {
+    schemaVersion: 1,
+    profiles: {
+      desktop: {
+        readingPositions: {
+          'matching.epub': stored,
+          'start.epub': { ...stored, progress: 0 },
+          'different-size.epub': { ...stored, fileSize: fileSize + 1 },
+          'different-mtime.epub': { ...stored, fileMtime: fileMtime + 1 },
+          'legacy.epub': position,
+        },
+      },
+      mobile: { readingPositions: { 'matching.epub': { ...stored, progress: 81 } } },
+    },
+  };
+  await page.addInitScript(data => {
+    localStorage.setItem('just-book-reader-preferences', JSON.stringify(data));
+    const digest = SubtleCrypto.prototype.digest;
+    const state = Object.assign(window, { galleryHashes: 0 });
+    SubtleCrypto.prototype.digest = function (...args) {
+      state.galleryHashes++;
+      return digest.apply(this, args);
+    };
+  }, data);
+  const names = Object.keys(data.profiles.desktop.readingPositions);
+  const loadFiles = () => page.getByLabel('Выбрать EPUB').evaluate((element, args) => {
+    const input = element as HTMLInputElement;
+    const files = new DataTransfer();
+    const bytes = Uint8Array.from(args.buffer);
+    for (const name of args.names) {
+      files.items.add(new File([bytes], name, { type: 'application/epub+zip', lastModified: args.fileMtime }));
+    }
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }, { buffer: Array.from(buffer), names, fileMtime });
+  const card = (name: string) => page.getByTestId('book-card').and(page.locator(`[data-book-path="${name}"]`));
+
+  await page.goto('/');
+  await loadFiles();
+  const progress = card('matching.epub').getByRole('progressbar', { name: 'Прогресс чтения' });
+  await expect(progress).toHaveAttribute('aria-valuenow', '47');
+  await expect(card('matching.epub').getByText(/47\s*%/)).toBeVisible();
+  await expect(card('start.epub').getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+  for (const name of ['different-size.epub', 'different-mtime.epub', 'legacy.epub']) {
+    await expect(card(name).getByTestId('book-progress-placeholder')).toHaveText('—');
+  }
+  await expect(page.getByTestId('book-card').getByRole('heading')).toHaveText(names.map(() => 'Атлас'));
+  expect(await page.evaluate(() => (window as unknown as { galleryHashes: number }).galleryHashes)).toBe(0);
+
+  await page.goto('/?device=mobile');
+  await loadFiles();
+  await expect(progress).toHaveAttribute('aria-valuenow', '81');
+  await expect(card('start.epub').getByTestId('book-progress-placeholder')).toHaveText('—');
+});
+
 test('details support keyboard, focus return, inside padding and outside dismissal without closing on a drag', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await page.getByLabel('Выбрать EPUB').setInputFiles({ name: 'atlas.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Атлас' }) });
-  const trigger = page.getByRole('button', { name: 'Сведения о книге «Атлас»', exact: true });
+  const card = page.getByTestId('book-card');
+  const trigger = card.getByRole('button', { name: 'Сведения о книге «Атлас»', exact: true });
+  await expect(trigger).toHaveCSS('opacity', '0');
+  await card.hover();
+  await expect(trigger).toHaveCSS('opacity', '1');
+  await page.getByRole('searchbox').hover();
+  await expect(trigger).toHaveCSS('opacity', '0');
   await trigger.focus();
+  await expect(trigger).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Сведения о книге', exact: true });
   const close = dialog.getByRole('button', { name: 'Закрыть', exact: true });
@@ -77,6 +191,53 @@ test('details support keyboard, focus return, inside padding and outside dismiss
   expect(errors).toEqual([]);
 });
 
+test('mobile dots open book actions before details and restore focus', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.goto('/?device=mobile');
+  await page.getByLabel('Выбрать EPUB').setInputFiles({
+    name: 'atlas.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Атлас' }),
+  });
+  const card = page.getByTestId('book-card');
+  await expect(card.getByRole('button', { name: /^Сведения о книге/ })).toHaveCount(0);
+  const trigger = card.getByRole('button', { name: 'Действия с книгой «Атлас»', exact: true });
+  await expect(trigger).toHaveCSS('opacity', '1');
+  await trigger.click();
+
+  const actions = page.getByRole('dialog', { name: 'Действия с книгой', exact: true });
+  await expect(actions.getByRole('heading', { name: 'Атлас' })).toBeVisible();
+  const bounds = await actions.boundingBox();
+  if (!bounds) throw new Error('Missing book actions bounds');
+  expect(bounds.x).toBe(0);
+  expect(bounds.y + bounds.height).toBe(800);
+  await page.screenshot({ path: testInfo.outputPath('mobile-book-actions.png') });
+  const closeActions = actions.getByRole('button', { name: 'Закрыть', exact: true });
+  const openDetails = actions.getByRole('button', { name: 'Сведения о книге', exact: true });
+  await expect(closeActions).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(openDetails).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  const details = page.getByRole('dialog', { name: 'Сведения о книге', exact: true });
+  await expect(details).toBeVisible();
+  await expect(actions).toHaveCount(0);
+  await expect(page.getByTestId('reader')).toHaveCount(0);
+  await details.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await page.keyboard.press('Escape');
+  await expect(actions).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await page.mouse.click(1, 1);
+  await expect(actions).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await page.getByLabel('Язык').selectOption('en');
+  await card.getByRole('button', { name: 'Actions for Атлас', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Book actions', exact: true })
+    .getByRole('button', { name: 'Book details', exact: true })).toBeVisible();
+});
+
 test('shows safe errors and retries valid data in an open details dialog', async ({ page }) => {
   await page.addInitScript(() => {
     let failed = false;
@@ -90,7 +251,9 @@ test('shows safe errors and retries valid data in an open details dialog', async
   await page.getByLabel('Выбрать EPUB').setInputFiles({ name: 'retry.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Восстановленная книга' }) });
   await expect(page.getByRole('alert')).toHaveText('Не удалось прочитать сведения о книге.');
   await expect(page.getByText('private low-level error')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Сведения о книге «retry»', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'Сведения о книге «retry»', exact: true });
+  await trigger.focus();
+  await trigger.click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Повторить загрузку' }).click();
   await expect(dialog.getByRole('heading', { name: 'Восстановленная книга', exact: true })).toBeVisible();
@@ -113,7 +276,9 @@ test('explains an oversized EPUB and rejects it before binary reading, including
   await page.goto('/');
   await page.getByLabel('Выбрать EPUB').setInputFiles({ name: 'huge.epub', mimeType: 'application/epub+zip', buffer: Buffer.from('small synthetic payload') });
   await expect(page.getByRole('alert')).toHaveText('Размер EPUB превышает ограничение 128 МиБ.');
-  await page.getByRole('button', { name: 'Сведения о книге «huge»', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'Сведения о книге «huge»', exact: true });
+  await trigger.focus();
+  await trigger.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('129 МиБ', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Повторить загрузку' }).click();
@@ -131,6 +296,7 @@ test('details and controls fit narrow screens and use both locales', async ({ pa
   for (const width of [320, 375, 736, 1024]) {
     await page.setViewportSize({ width, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await trigger.focus();
     await trigger.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -148,7 +314,9 @@ test('details and controls fit narrow screens and use both locales', async ({ pa
   }
   await page.getByLabel('Язык').selectOption('en');
   await expect(page.getByRole('searchbox', { name: 'Search by title or author' })).toBeVisible();
-  await page.getByRole('button', { name: `Details for ${title}`, exact: true }).click();
+  const englishTrigger = page.getByRole('button', { name: `Details for ${title}`, exact: true });
+  await englishTrigger.focus();
+  await englishTrigger.click();
   const english = page.getByRole('dialog', { name: 'Book details', exact: true });
   await expect(english.getByText('File', { exact: true })).toBeVisible();
   await expect(english.getByText('Path', { exact: true })).toBeVisible();
@@ -161,7 +329,9 @@ test('a host catalog change closes details of a removed book and returns focus t
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
   await page.getByLabel('Выбрать EPUB').setInputFiles({ name: 'atlas.epub', mimeType: 'application/epub+zip', buffer: await makeEpub({ title: 'Атлас' }) });
-  await page.getByRole('button', { name: 'Сведения о книге «Атлас»', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'Сведения о книге «Атлас»', exact: true });
+  await trigger.focus();
+  await trigger.click();
   await expect(page.getByRole('dialog')).toBeVisible();
   // Simulate an external catalog change through the harness, bypassing inert background UI.
   await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Очистить список')?.click());

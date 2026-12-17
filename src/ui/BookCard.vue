@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Book } from '../domain/library';
 import Icon from './Icon.vue';
@@ -9,15 +9,20 @@ const METADATA_PRELOAD_MARGIN = '180px';
 
 const props = defineProps<{
   book: Book;
-  titleTooltipEnabled: boolean;
+  mobile: boolean;
+  progress?: number;
 }>();
 const emit = defineEmits<{
   visibility: [path: string, visible: boolean];
   read: [path: string, trigger: HTMLButtonElement];
   details: [path: string, trigger: HTMLButtonElement];
+  actions: [path: string, trigger: HTMLButtonElement];
   retry: [path: string];
 }>();
-const { t } = useI18n({ useScope: 'global' });
+const { t, locale } = useI18n({ useScope: 'global' });
+const progressText = computed(() => props.progress === undefined
+  ? undefined
+  : new Intl.NumberFormat(locale.value, { style: 'percent' }).format(Math.round(props.progress) / 100));
 
 const card = ref<HTMLElement>();
 const readButton = ref<HTMLButtonElement>();
@@ -38,7 +43,7 @@ const {
   title,
   readButton,
   tooltip,
-  () => props.titleTooltipEnabled,
+  () => !props.mobile,
   () => props.book.title,
 );
 let observer: IntersectionObserver | undefined;
@@ -53,9 +58,11 @@ function readBook(event: MouseEvent): void {
   emit('read', props.book.path, event.currentTarget as HTMLButtonElement);
 }
 
-function openDetails(event: MouseEvent): void {
+function openBookDialog(event: MouseEvent): void {
   hideTooltip();
-  emit('details', props.book.path, event.currentTarget as HTMLButtonElement);
+  const trigger = event.currentTarget as HTMLButtonElement;
+  if (props.mobile) emit('actions', props.book.path, trigger);
+  else emit('details', props.book.path, trigger);
 }
 
 watch(() => props.book.coverUrl, () => {
@@ -130,6 +137,15 @@ onUnmounted(() => {
         </template>
       </div>
     </div>
+    <button
+      :class="[$style.cardButton, mobile ? $style.actionsButton : $style.detailsButton]"
+      type="button"
+      aria-haspopup="dialog"
+      :aria-label="t(mobile ? 'library.openActions' : 'library.openDetails', { title: book.title })"
+      @click="openBookDialog"
+    >
+      <Icon :name="mobile ? 'more' : 'info'" />
+    </button>
     <div :class="$style.info">
       <h2 ref="title" :class="$style.title">{{ book.title }}</h2>
       <p :class="$style.author" data-testid="book-author">
@@ -137,21 +153,26 @@ onUnmounted(() => {
       </p>
       <div :class="$style.meta">
         <span data-testid="book-format">EPUB</span>
-        <button
-          :class="$style.infoButton"
-          type="button"
-          :aria-label="t('library.openDetails', { title: book.title })"
-          @click="openDetails"
-        >
-          <Icon name="info" />
-        </button>
+        <span v-if="progress !== undefined" aria-hidden="true">{{ progressText }}</span>
         <span
+          v-else
           role="img"
           :aria-label="t('library.progressUnavailable')"
           data-testid="book-progress-placeholder"
         >—</span>
       </div>
-      <div :class="$style.progress" aria-hidden="true" />
+      <div
+        v-if="progress !== undefined"
+        :class="$style.progress"
+        role="progressbar"
+        :aria-label="t('library.progress')"
+        :aria-valuenow="Math.round(progress)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <span :style="{ width: `${progress}%` }" />
+      </div>
+      <div v-else :class="$style.progress" aria-hidden="true" />
     </div>
     <div v-if="book.metadataStatus === 'error'" :class="$style.bookError">
       <p :class="$style.errorMessage" role="alert">
@@ -186,20 +207,23 @@ onUnmounted(() => {
   z-index: 10;
 }
 
-.infoButton {
+.jbrBook .cardButton {
   --no-tooltip: true;
-  position: relative;
+  position: absolute;
+  inset: 24px 24px auto auto;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 28px;
-  padding: 4px;
-  border: 0;
-  border-radius: 5px;
-  color: var(--jbr-muted);
-  background: transparent;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--jbr-border);
+  border-radius: 50%;
+  color: var(--jbr-text);
+  background: var(--jbr-surface);
+  box-shadow: none;
   cursor: pointer;
 
   &:hover {
@@ -209,6 +233,11 @@ onUnmounted(() => {
   &:focus-visible {
     @include controls.focus;
   }
+}
+
+.jbrBook .actionsButton {
+  width: 44px;
+  height: 44px;
 }
 
 .jbrBook .readButton {
@@ -386,8 +415,15 @@ onUnmounted(() => {
 .progress {
   height: 4px;
   margin-top: 9px;
+  overflow: hidden;
   border-radius: 4px;
   background: var(--jbr-border);
+
+  > span {
+    display: block;
+    height: 100%;
+    background: var(--jbr-accent);
+  }
 }
 
 .bookError {
@@ -433,6 +469,17 @@ onUnmounted(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .detailsButton {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .jbrBook:hover .detailsButton,
+  .jbrBook:focus-within .detailsButton {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
   .jbrBook:hover {
     background: color-mix(in srgb, var(--jbr-accent) 6%, var(--jbr-surface));
     border-color: color-mix(in srgb, var(--jbr-accent) 40%, var(--jbr-border));
@@ -448,6 +495,10 @@ onUnmounted(() => {
 }
 
 @container jbr-gallery (max-width: 540px) {
+  .jbrBook .cardButton {
+    inset: 16px 16px auto auto;
+  }
+
   .coverStage {
     padding: 10px 10px 0;
   }

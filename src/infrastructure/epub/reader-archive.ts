@@ -51,6 +51,48 @@ function tokens(element: Element, name: string): string[] {
   return (element.getAttribute(name) ?? '').trim().split(/\s+/).filter(Boolean);
 }
 
+function normalizeTableGroups(body: Element): void {
+  for (const table of elements(body, 'table')) {
+    if (table.namespaceURI && table.namespaceURI !== XHTML_NAMESPACE) continue;
+    let group: Element | undefined;
+    let child = table.firstChild;
+    while (child) {
+      const next = child.nextSibling;
+      const name = child.nodeType === 1 ? (child as Element).localName : '';
+      const groupName = name === 'tr' ? 'tbody' : name === 'col' ? 'colgroup' : undefined;
+      if (groupName) {
+        if (group?.localName !== groupName) {
+          group = table.ownerDocument.createElementNS(table.namespaceURI, groupName);
+          table.insertBefore(group, child);
+        }
+        group.appendChild(child);
+      } else if (group && (child.nodeType === 8
+        || (child.nodeType === 3 && /^[\t\n\r\f ]*$/.test(child.nodeValue ?? '')))) {
+        group.appendChild(child);
+      } else {
+        group = undefined;
+      }
+      child = next;
+    }
+  }
+}
+
+function chapterStructure(document: XMLDocument): { head: Element; body: Element } {
+  const root = document.documentElement;
+  if (root.localName !== 'html') throw new Error('invalid-chapter');
+  const head = elements(root, 'head').find(element => element.parentNode === root);
+  const body = elements(root, 'body').find(element => element.parentNode === root);
+  if (!head || !body) throw new Error('invalid-chapter');
+  for (const element of elements(document)) {
+    if (ACTIVE_ELEMENTS.has(element.localName.toLowerCase())) {
+      element.parentNode?.removeChild(element);
+    }
+  }
+  normalizeTableGroups(body);
+  body.normalize();
+  return { head, body };
+}
+
 /** All requests resolve to entries in this ZIP, including EPUB's virtual absolute URLs. */
 export class ReaderArchive {
   readonly packageUrl: string;
@@ -63,6 +105,7 @@ export class ReaderArchive {
   private readonly metadata = new Map<string, XMLDocument>();
   private readonly abort = () => this.destroy();
   private usedBytes = 0;
+  private indexedBytes = 0;
   private disposed = false;
 
   private constructor(private zip: JSZip, private readonly signal: AbortSignal, packagePath: string) {
@@ -219,6 +262,17 @@ export class ReaderArchive {
     return document;
   };
 
+  async requestIndexBody(url: string): Promise<Element> {
+    this.check();
+    // Indexing has its own budget so scanning later chapters cannot limit rendering.
+    const remaining = MAX_READER_TOTAL_BYTES - this.indexedBytes;
+    const bytes = await boundedEntry(this.zip, this.path(url), Math.min(remaining, MAX_READER_XML_BYTES), this.controller.signal);
+    this.check();
+    this.indexedBytes += bytes.length;
+    const document = xml(new TextDecoder().decode(bytes));
+    return chapterStructure(document).body;
+  }
+
   private async asset(base: string, reference: string, trail: readonly string[] = []): Promise<string> {
     this.check();
     if (reference.startsWith('#')) return reference;
@@ -290,16 +344,7 @@ export class ReaderArchive {
   }
 
   private async prepareChapter(document: XMLDocument, path: string): Promise<void> {
-    const root = document.documentElement;
-    if (root.localName !== 'html') throw new Error('invalid-chapter');
-    const head = elements(root, 'head').find(element => element.parentNode === root);
-    const body = elements(root, 'body').find(element => element.parentNode === root);
-    if (!head || !body) throw new Error('invalid-chapter');
-    for (const element of elements(document)) {
-      if (ACTIVE_ELEMENTS.has(element.localName.toLowerCase())) {
-        element.parentNode?.removeChild(element);
-      }
-    }
+    const { head } = chapterStructure(document);
     for (const element of elements(document)) {
       for (const attribute of Array.from(element.attributes)) {
         const name = attribute.localName.toLowerCase();

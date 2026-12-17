@@ -21,6 +21,8 @@
     "noResults": "No books match your search.",
     "details": "Book details",
     "openDetails": "Details for {title}",
+    "actions": "Book actions",
+    "openActions": "Actions for {title}",
     "close": "Close",
     "unknownAuthor": "Unknown author",
     "file": "File",
@@ -33,6 +35,8 @@
     "bytes": "B",
     "kib": "KiB",
     "mib": "MiB",
+    "progress": "Reading progress",
+    "progressLoadError": "Could not load saved reading progress.",
     "progressUnavailable": "Reading progress is not available yet"
   },
   "commands": {
@@ -94,12 +98,18 @@
     "fixedLayout": "Fixed-layout EPUB books are not supported.",
     "retry": "Try again",
     "previousPage": "Previous page",
-    "nextPage": "Next page"
+    "nextPage": "Next page",
+    "progress": "Whole-book progress",
+    "bookPage": "Page {page} of {total} · {percent}%",
+    "progressIndexing": "Calculating reading progress…",
+    "progressUnavailable": "Reading progress is unavailable."
   },
   "settings": {
     "title": "Settings",
     "reading": "Reading",
-    "mode": "Reading mode",
+    "scope": "Reading scope",
+    "navigation": "Page navigation",
+    "alignment": "Text alignment",
     "font": "Font",
     "fontSize": "Text size",
     "lineHeight": "Line spacing",
@@ -107,10 +117,19 @@
     "appearance": "Appearance",
     "increase": "Increase {setting}",
     "decrease": "Decrease {setting}",
-    "modes": {
+    "scopes": {
       "chapters": "By chapter",
+      "book": "Whole book"
+    },
+    "navigations": {
       "pages": "Pages",
-      "scroll": "Continuous scroll"
+      "scroll": "Scroll"
+    },
+    "alignments": {
+      "left": "Left",
+      "justify": "Justified",
+      "center": "Centered",
+      "right": "Right"
     },
     "fonts": {
       "default": "Default",

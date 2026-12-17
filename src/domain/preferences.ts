@@ -1,3 +1,4 @@
+import type { BookSort } from './library';
 import type { ReaderSettings } from './reader-settings';
 
 export const galleryThemes = ['obsidian', 'dark', 'light', 'sepia', 'eink'] as const;
@@ -15,6 +16,10 @@ export function isGalleryCardSize(value: unknown): value is GalleryCardSize {
   return galleryCardSizes.some(size => size === value);
 }
 
+export function isGallerySort(value: unknown): value is BookSort {
+  return value === 'title' || value === 'author';
+}
+
 export interface GalleryAppearance {
   readonly theme: GalleryTheme;
   readonly cardSize: GalleryCardSize;
@@ -27,6 +32,7 @@ export interface PreferencesStorage {
 }
 
 export interface DevicePreferences extends GalleryAppearance {
+  readonly sort: BookSort;
   readonly reader: ReaderSettings;
 }
 

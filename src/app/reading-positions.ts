@@ -8,7 +8,13 @@ function isReadingPosition(value: unknown): value is PreferencesData & ReadingPo
     && /^(sha256:[a-f0-9]{64}|stat:\d+:-?\d+(?:\.\d+)?)$/.test(value.fingerprint)
     && typeof value.cfi === 'string'
     && value.cfi.length <= MAX_CFI_LENGTH
-    && /^epubcfi\(.+\)$/.test(value.cfi);
+    && /^epubcfi\(.+\)$/.test(value.cfi)
+    && (value.progress === undefined
+      || (typeof value.progress === 'number' && Number.isFinite(value.progress)
+        && value.progress >= 0 && value.progress <= 100))
+    && (value.fileSize === undefined
+      || (typeof value.fileSize === 'number' && Number.isSafeInteger(value.fileSize) && value.fileSize >= 0))
+    && (value.fileMtime === undefined || (typeof value.fileMtime === 'number' && Number.isFinite(value.fileMtime)));
 }
 
 function positions(data: unknown, profile: DeviceProfile): PreferencesData {
@@ -20,7 +26,26 @@ function positions(data: unknown, profile: DeviceProfile): PreferencesData {
 
 export function readPosition(data: unknown, profile: DeviceProfile, path: string): ReadingPosition | undefined {
   const position = positionForPath(positions(data, profile), path);
-  return position && { fingerprint: position.fingerprint, cfi: position.cfi };
+  return position && publicPosition(position);
+}
+
+export function readPositions(data: unknown, profile: DeviceProfile): ReadonlyMap<string, ReadingPosition> {
+  const result = new Map<string, ReadingPosition>();
+  for (const [path, value] of Object.entries(positions(data, profile))) {
+    if (!isReadingPosition(value)) throw new Error('invalid-reading-position');
+    result.set(path, publicPosition(value));
+  }
+  return result;
+}
+
+function publicPosition({ fingerprint, cfi, progress, fileSize, fileMtime }: ReadingPosition): ReadingPosition {
+  return {
+    fingerprint,
+    cfi,
+    ...(progress === undefined ? {} : { progress }),
+    ...(fileSize === undefined ? {} : { fileSize }),
+    ...(fileMtime === undefined ? {} : { fileMtime }),
+  };
 }
 
 function positionForPath(entries: PreferencesData, path: string): (PreferencesData & ReadingPosition) | undefined {
@@ -38,7 +63,12 @@ export function withPosition(
 ): PreferencesData {
   if (!path || !isReadingPosition(position)) throw new Error('invalid-reading-position');
   const entries = positions(data, profile);
-  const previous = positionForPath(entries, path);
+  const previous = { ...positionForPath(entries, path) };
+  if (previous.fingerprint !== position.fingerprint) {
+    delete previous.progress;
+    delete previous.fileSize;
+    delete previous.fileMtime;
+  }
   return withSettings(data, profile, {
     readingPositions: {
       ...entries,

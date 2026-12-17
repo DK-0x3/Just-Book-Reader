@@ -10,13 +10,15 @@ export interface RendererEvents {
   position(cfi: string, chapter: number): void;
   target(target: ReaderTarget): void;
   activeSection(index: number | undefined): void;
-  escape(): boolean;
+  keydown(event: KeyboardEvent): void;
+  pointerMove(event: PointerEvent): void;
   page?(page: number, count: number): void;
 }
 
 export interface ReaderViewport {
   render(target: ReaderTarget, cfi?: string, end?: boolean): Promise<boolean>;
   capture(): string | undefined;
+  atBookEnd(): boolean;
   updateTheme(): void;
   updateActiveSection(): void;
   destroy(): void;
@@ -148,7 +150,7 @@ export class ChapterRenderer implements ReaderViewport {
       this.chapterIndex = target.index;
       this.restoredPosition = undefined;
       this.indexSectionAnchors(document);
-      document.documentElement.dataset.jbrFlow = this.embedded ? 'embedded' : this.settings.mode;
+      document.documentElement.dataset.jbrFlow = this.embedded ? 'embedded' : this.settings.navigation;
       const style = document.createElement('style');
       style.textContent = documentStyles;
       document.head.append(style);
@@ -168,7 +170,7 @@ export class ChapterRenderer implements ReaderViewport {
         }
       } else if (target.fragment) {
         this.scrollToFragment(target.fragment);
-      } else if (end && this.settings.mode === 'pages') {
+      } else if (end && this.settings.navigation === 'pages') {
         this.scrollToPage(this.pageState().count - 1);
       } else {
         document.defaultView?.scrollTo(0, 0);
@@ -196,26 +198,38 @@ export class ChapterRenderer implements ReaderViewport {
       this.clearPositionTimer();
       this.positionTimer = this.window.setTimeout(() => this.reportPosition(), POSITION_CAPTURE_DELAY_MS);
     };
-    const activate = (event: Event) => {
-      if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Escape' && this.events.escape()) {
-        event.preventDefault();
-        return;
-      }
+    const activate = (event: MouseEvent | KeyboardEvent) => {
       const element = event.target as Element | null;
       const anchor = element?.closest?.(`[${READER_LINK_ATTRIBUTE}]`);
       const href = anchor?.getAttribute(READER_LINK_ATTRIBUTE);
       if (!href) return;
-      if (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Enter') return;
       event.preventDefault();
       this.events.target(this.book.target(href, this.chapterIndex));
     };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Enter') activate(event);
+      if (!event.defaultPrevented) this.events.keydown(event);
+    };
+    const blockScroll = (event: Event) => event.preventDefault();
+    const pointerMove = (event: PointerEvent) => this.events.pointerMove(event);
+    const paged = this.settings.navigation === 'pages';
     scrollView?.addEventListener('scroll', scroll, { passive: true });
     document.addEventListener('click', activate);
-    document.addEventListener('keydown', activate);
+    document.addEventListener('keydown', keydown);
+    if (paged) {
+      document.addEventListener('wheel', blockScroll, { passive: false });
+      document.addEventListener('touchmove', blockScroll, { passive: false });
+      document.addEventListener('pointermove', pointerMove, { passive: true });
+    }
     this.removeDocumentEvents = () => {
       scrollView?.removeEventListener('scroll', scroll);
       document.removeEventListener('click', activate);
-      document.removeEventListener('keydown', activate);
+      document.removeEventListener('keydown', keydown);
+      if (paged) {
+        document.removeEventListener('wheel', blockScroll);
+        document.removeEventListener('touchmove', blockScroll);
+        document.removeEventListener('pointermove', pointerMove);
+      }
     };
   }
 
@@ -262,7 +276,7 @@ export class ChapterRenderer implements ReaderViewport {
     let activeIndex = this.chapterTocIndex;
     let closestTop = -Infinity;
     let closestPage = -Infinity;
-    const currentPage = this.settings.mode === 'pages' ? this.pageState().page : undefined;
+    const currentPage = this.settings.navigation === 'pages' ? this.pageState().page : undefined;
     for (const { tocIndex, element } of this.sectionAnchors) {
       const rect = element.getClientRects()[0];
       if (!rect) continue;
@@ -290,7 +304,7 @@ export class ChapterRenderer implements ReaderViewport {
       return this.restoredPosition.cfi;
     }
     this.restoredPosition = undefined;
-    const paged = this.settings.mode === 'pages';
+    const paged = this.settings.navigation === 'pages';
     const padding = parseFloat(view.getComputedStyle(body).paddingLeft);
     const contentLeft = paged ? 0 : body.getBoundingClientRect().left;
     const x = Math.max(1, Math.min(view.innerWidth - 1, contentLeft + padding + 4));
@@ -320,10 +334,21 @@ export class ChapterRenderer implements ReaderViewport {
     return this.lastCfi;
   }
 
+  atBookEnd(): boolean {
+    const view = this.document?.defaultView;
+    if (!view || this.layingOut || this.chapterIndex !== this.book.chapters.length - 1) return false;
+    if (this.settings.navigation === 'pages') {
+      const { page, count } = this.pageState();
+      return page === count - 1;
+    }
+    const bottom = (this.document?.scrollingElement?.scrollHeight ?? 0) - view.innerHeight;
+    return view.scrollY >= bottom - 1;
+  }
+
   private reportPosition(): void {
     const cfi = this.capture();
     if (cfi) this.events.position(cfi, this.chapterIndex);
-    if (this.settings.mode === 'pages') {
+    if (this.settings.navigation === 'pages') {
       const { page, count } = this.pageState();
       this.events.page?.(page, count);
     }
@@ -356,7 +381,7 @@ export class ChapterRenderer implements ReaderViewport {
   private scrollToRect(rect: DOMRect): void {
     const view = this.document?.defaultView;
     if (!view) return;
-    if (this.settings.mode === 'pages') {
+    if (this.settings.navigation === 'pages') {
       this.scrollToPage(Math.floor((view.scrollX + rect.left + 1) / view.innerWidth));
     } else {
       view.scrollTo(0, view.scrollY + rect.top - POSITION_TOP_INSET_PX);
@@ -411,6 +436,7 @@ export class ChapterRenderer implements ReaderViewport {
     root.style.setProperty('--jbr-reader-size', `${this.settings.fontSize}px`);
     root.style.setProperty('--jbr-reader-line-height', String(this.settings.lineHeight));
     root.style.setProperty('--jbr-reader-margin', `${this.settings.margin}px`);
+    root.style.setProperty('--jbr-reader-alignment', this.settings.alignment);
     root.style.setProperty('--jbr-reader-scheme', theme.colorScheme);
   }
 

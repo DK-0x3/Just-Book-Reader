@@ -3,6 +3,7 @@ import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { ReaderArchive } from '../src/infrastructure/epub/reader-archive';
 import { ReaderEngine } from '../src/infrastructure/epub/reader-engine';
+import { ReadingProgressIndex } from '../src/infrastructure/epub/reader-progress';
 import { MAX_EPUB_BYTES } from '../src/domain/epub-limits';
 import {
   READER_CSP,
@@ -239,5 +240,94 @@ describe('EPUB engine structure', () => {
     expect(() => book.indexFromCfi('invalid')).toThrow('invalid-position');
     book.destroy();
     await expect(book.chapter(0)).rejects.toThrow('reader-closed');
+  });
+
+  it('indexes detached chapters on demand without opening assets', async () => {
+    const request = vi.spyOn(ReaderArchive.prototype, 'requestIndexBody');
+    const book = await engine({
+      firstChapter: chapter(
+        `<p id="one">${'a'.repeat(768)}<em>${'b'.repeat(768)}</em>${'c'.repeat(768)}</p>`,
+        '<link rel="stylesheet" href="../Styles/main.css"/>',
+      ),
+      files: { 'OPS/Text/chapter two.xhtml': chapter(`<p id="two">${'d'.repeat(3_072)}</p>`) },
+    });
+    const first = 'epubcfi(/6/2[one]!/4/2[one]/1:0)';
+    const inline = 'epubcfi(/6/2[one]!/4/2[one]/2/1:0)';
+    const afterInline = 'epubcfi(/6/2[one]!/4/2[one]/3:0)';
+    const second = 'epubcfi(/6/4[two]!/4/2[two]/1:0)';
+    expect(request).not.toHaveBeenCalled();
+    expect(book.progress(first)).toBeUndefined();
+    const indexing = book.indexProgress();
+    expect(book.indexProgress()).toBe(indexing);
+    await indexing;
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      `${READER_ORIGIN}/OPS/Text/one.xhtml`,
+      `${READER_ORIGIN}/OPS/Text/chapter%20two.xhtml`,
+    ]);
+    expect(created).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(book.progress(first)).toEqual({ percent: 0, page: 1, total: 4 });
+    expect(book.progress(inline)).toEqual({ percent: 14, page: 1, total: 4 });
+    expect(book.progress(afterInline)).toEqual({ percent: 29, page: 2, total: 4 });
+    expect(book.progress(second)).toEqual({ percent: 43, page: 2, total: 4 });
+    expect(book.progress(afterInline, true)).toEqual({ percent: 29, page: 2, total: 4 });
+    expect(book.progress(second, true)).toEqual({ percent: 100, page: 4, total: 4 });
+    expect(book.progress(first)?.percent).toBe(0);
+    expect(book.progress('epubcfi(/6/2[one]!/4/unknown:0)')).toBeUndefined();
+    expect(await book.chapter(0)).toContain('blob:test-');
+  });
+
+  it('keeps trailing illustrations on the last reference page at an exact page boundary', async () => {
+    const book = await engine({
+      firstChapter: chapter(`<p>${'a'.repeat(1_500)}</p>`),
+      files: { 'OPS/Text/chapter two.xhtml': chapter('<p><img src="../Images/cover.png"/></p>') },
+    });
+    await book.indexProgress();
+    const illustration = 'epubcfi(/6/4[two]!/4/2/1:0)';
+    expect(book.progress(illustration)).toEqual({ percent: 99, page: 1, total: 1 });
+    expect(book.progress(illustration, true)).toEqual({ percent: 100, page: 1, total: 1 });
+  });
+
+  it('keeps image-only and malformed progress indexes separate from chapter rendering', async () => {
+    const first = 'epubcfi(/6/2[one]!/4/1:0)';
+    const imageOnly = await engine({
+      firstChapter: chapter('<img src="../Images/cover.png"/><style>body{color: red}</style>'),
+      files: {
+        'OPS/Text/chapter two.xhtml': chapter('<svg xmlns="http://www.w3.org/2000/svg"><title>Cover</title></svg>'),
+      },
+    });
+    await imageOnly.indexProgress();
+    expect(imageOnly.progress(first)).toBeUndefined();
+    expect(created).toHaveLength(0);
+    expect(await imageOnly.chapter(0)).toContain('<img');
+
+    const malformed = await engine({ files: { 'OPS/Text/chapter two.xhtml': chapter('<p/>').replace('</body>', '') } });
+    await malformed.indexProgress();
+    expect(malformed.progress(first)).toBeUndefined();
+    expect(await malformed.chapter(0)).toContain('Alpha reading text.');
+  });
+
+  it('stops progress indexing when the reader closes mid-request', async () => {
+    const requestIndexBody = ReaderArchive.prototype.requestIndexBody;
+    const book = await engine();
+    const request = vi.spyOn(ReaderArchive.prototype, 'requestIndexBody').mockImplementation(function (this: ReaderArchive, url) {
+      const body = requestIndexBody.call(this, url);
+      book.destroy();
+      return body;
+    });
+    await book.indexProgress();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(book.progress('epubcfi(/6/2[one]!/4/1:0)')).toBeUndefined();
+    expect(created).toHaveLength(0);
+  });
+
+  it('bounds text checkpoints across chapters', () => {
+    const parsed = new globalThis.DOMParser().parseFromString(chapter(''), 'application/xml');
+    const body = parsed.getElementsByTagName('body')[0];
+    if (!body) throw new Error('Missing fixture body');
+    body.textContent = 'a'.repeat(25_000 * 256);
+    const index = new ReadingProgressIndex();
+    for (let chapterIndex = 0; chapterIndex < 4; chapterIndex++) index.addChapter(body);
+    expect(() => index.addChapter(body)).toThrow('progress-too-large');
   });
 });

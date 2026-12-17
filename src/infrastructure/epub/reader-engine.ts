@@ -6,10 +6,12 @@ import {
   type Chapter,
   type ReaderBook,
   type ReaderTarget,
+  type ReadingProgress,
   type TocEntry,
 } from '../../domain/reader';
 import { ReaderArchive } from './reader-archive';
 import { MAX_TOC_DEPTH } from './reader-policy';
+import { ReadingProgressIndex } from './reader-progress';
 
 export class ReaderEngine implements ReaderBook {
   private chapterList: Chapter[] = [];
@@ -19,6 +21,8 @@ export class ReaderEngine implements ReaderBook {
   private bookTitle = '';
   private disposed = false;
   private chapterQueue: Promise<void> = Promise.resolve();
+  private progressIndex?: ReadingProgressIndex;
+  private progressJob?: Promise<void>;
   private readonly abort = () => this.destroy();
 
   private constructor(
@@ -151,6 +155,33 @@ export class ReaderEngine implements ReaderBook {
     return loading;
   }
 
+  indexProgress(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return this.progressJob ??= this.buildProgressIndex().catch(() => {
+      // Reading remains available if a detached chapter cannot be indexed.
+    });
+  }
+
+  private async buildProgressIndex(): Promise<void> {
+    const index = new ReadingProgressIndex();
+    for (const section of this.sections) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      this.check();
+      index.addChapter(await this.archive.requestIndexBody(section.url));
+    }
+    this.check();
+    this.progressIndex = index;
+  }
+
+  progress(cfi: string, atEnd = false): ReadingProgress | undefined {
+    if (!this.progressIndex) return undefined;
+    try {
+      return this.progressIndex.progress(this.parsePosition(cfi), atEnd);
+    } catch {
+      return undefined;
+    }
+  }
+
   target(href: string, current = 0): ReaderTarget {
     const resolved = new URL(this.archive.resolve(href, this.section(current).url));
     const index = this.chapterIndices.get(resolved.pathname);
@@ -159,14 +190,18 @@ export class ReaderEngine implements ReaderBook {
   }
 
   indexFromCfi(cfi: string): number {
+    return this.parsePosition(cfi).spinePos;
+  }
+
+  private parsePosition(cfi: string): EpubCFI {
     this.check();
     try {
       if (typeof cfi !== 'string' || cfi.length > MAX_CFI_LENGTH || !new EpubCFI().isCfiString(cfi)) {
         throw new Error('invalid-position');
       }
-      const index = new EpubCFI(cfi).spinePos;
-      this.section(index);
-      return index;
+      const position = new EpubCFI(cfi);
+      this.section(position.spinePos);
+      return position;
     } catch {
       throw new Error('invalid-position');
     }
@@ -177,8 +212,7 @@ export class ReaderEngine implements ReaderBook {
   }
 
   range(cfi: string, document: Document): Range {
-    this.indexFromCfi(cfi);
-    const range = new EpubCFI(cfi).toRange(document);
+    const range = this.parsePosition(cfi).toRange(document);
     if (!range) throw new Error('invalid-position');
     return range;
   }
@@ -189,6 +223,7 @@ export class ReaderEngine implements ReaderBook {
     this.signal.removeEventListener('abort', this.abort);
     this.archive.destroy();
     this.book.destroy();
+    this.progressIndex = undefined;
     this.chapterIndices.clear();
     this.sections = [];
     this.chapterList = [];

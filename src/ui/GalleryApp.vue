@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue';
 import type { LibraryService } from '../app/library-service';
 import type { PreferencesService } from '../app/preferences-service';
 import type { ReaderService } from '../app/reader-service';
-import { filterBooks, type Book, type BookSort, type LibrarySnapshot } from '../domain/library';
+import { filterBooks, type Book, type LibrarySnapshot } from '../domain/library';
+import type { ReadingPosition } from '../domain/reader';
+import BookActions from './BookActions.vue';
 import BookCard from './BookCard.vue';
 import BookDetails from './BookDetails.vue';
 import ReaderView from './ReaderView.vue';
@@ -15,6 +17,7 @@ import {
   galleryCardSizes,
   galleryThemes,
   isGalleryCardSize,
+  isGallerySort,
   isGalleryTheme,
 } from '../domain/preferences';
 import { typographyLimits, type ReaderSettings, type TypographySetting } from '../domain/reader-settings';
@@ -30,7 +33,7 @@ const appearance = shallowRef(preferences.snapshot());
 const { t } = useI18n({ useScope: 'global' });
 const snapshot = shallowRef<LibrarySnapshot>({ books: [], scanning: true });
 const query = ref('');
-const sort = ref<BookSort>('title');
+const sort = computed(() => appearance.value.sort);
 const themeOptions = computed(() => galleryThemes.map(value => ({
   value,
   label: t(`appearance.${value}`),
@@ -44,7 +47,7 @@ const sortOptions = computed(() => [
   { value: 'author', label: t('library.sortAuthor') },
 ]);
 const searchInput = ref<HTMLInputElement>();
-const selectedPath = ref<string>();
+const bookDialog = shallowRef<{ kind: 'details' | 'actions'; path: string }>();
 const readingBook = shallowRef<Book>();
 const readerView = ref<InstanceType<typeof ReaderView>>();
 const settingsOpen = ref(false);
@@ -58,15 +61,41 @@ const books = computed(() => {
   });
   return filterBooks(ordered, query.value);
 });
-const selectedBook = computed(() => snapshot.value.books.find(book => book.path === selectedPath.value));
+const selectedBook = computed(() => {
+  const path = bookDialog.value?.path;
+  return path ? snapshot.value.books.find(book => book.path === path) : undefined;
+});
+const readingPositions = shallowReactive(new Map<string, ReadingPosition>());
+const positionsLoadFailed = ref(false);
 const indexing = computed(() => snapshot.value.indexing);
 const indexingActive = computed(() => indexing.value
   && indexing.value.completed + indexing.value.failed < indexing.value.total);
 const searchIncomplete = computed(() => indexing.value && indexing.value.completed < indexing.value.total);
-let detailsTrigger: HTMLButtonElement | undefined;
+let bookDialogTrigger: HTMLButtonElement | undefined;
 let readerTrigger: HTMLButtonElement | undefined;
 let stopLibrary: (() => void) | undefined;
 let stopPreferences: (() => void) | undefined;
+let stopReadingPositions: (() => void) | undefined;
+let mounted = false;
+
+async function loadReadingPositions(): Promise<void> {
+  try {
+    const stored = await preferences.readingStore.loadAll();
+    if (!mounted) return;
+    // Keep saves that completed while the initial read was in flight.
+    for (const [path, position] of stored) {
+      if (!readingPositions.has(path)) readingPositions.set(path, position);
+    }
+    positionsLoadFailed.value = false;
+  } catch {
+    if (mounted) positionsLoadFailed.value = true;
+  }
+}
+
+function progressFor(book: Book): number | undefined {
+  const position = readingPositions.get(book.path);
+  if (position?.fileSize === book.size && position.fileMtime === book.mtime) return position.progress;
+}
 
 function changeTheme(value: string): void {
   if (isGalleryTheme(value)) void preferences.setTheme(value);
@@ -88,7 +117,7 @@ function stepReaderSetting(key: TypographySetting, direction: -1 | 1): void {
 }
 
 function changeSort(value: string): void {
-  if (value === 'title' || value === 'author') sort.value = value;
+  if (isGallerySort(value)) void preferences.setSort(value);
 }
 
 function setBookVisibility(path: string, visible: boolean): void {
@@ -114,7 +143,7 @@ function reconcileOrder(current: readonly Book[]): void {
 }
 
 async function refresh(): Promise<void> {
-  await service.scan();
+  await Promise.all([service.scan(), positionsLoadFailed.value && loadReadingPositions()]);
   sortBooks();
 }
 
@@ -125,17 +154,22 @@ function clearSearch(): void {
   searchInput.value?.focus();
 }
 
-function openDetails(path: string, trigger: HTMLButtonElement): void {
-  detailsTrigger = trigger;
-  selectedPath.value = path;
+function openBookDialog(kind: 'details' | 'actions', path: string, trigger: HTMLButtonElement): void {
+  bookDialogTrigger = trigger;
+  bookDialog.value = { kind, path };
 }
 
-function closeDetails(): void {
-  selectedPath.value = undefined;
+function openActionDetails(): void {
+  if (bookDialog.value?.kind === 'actions') bookDialog.value = { kind: 'details', path: bookDialog.value.path };
+}
+
+function closeBookDialog(): void {
+  bookDialog.value = undefined;
+  const trigger = bookDialogTrigger;
+  bookDialogTrigger = undefined;
   void nextTick(() => {
-    if (detailsTrigger?.isConnected) detailsTrigger.focus();
+    if (trigger?.isConnected) trigger.focus();
     else searchInput.value?.focus();
-    detailsTrigger = undefined;
   });
 }
 
@@ -179,10 +213,11 @@ function closeSettings(): void {
 defineExpose({ flushReader });
 
 watch(selectedBook, book => {
-  if (selectedPath.value && !book) closeDetails();
+  if (bookDialog.value && !book) closeBookDialog();
 });
 
 onMounted(() => {
+  mounted = true;
   stopPreferences = preferences.subscribe(value => {
     appearance.value = value;
   });
@@ -190,12 +225,18 @@ onMounted(() => {
     snapshot.value = value;
     reconcileOrder(value.books);
   });
+  stopReadingPositions = preferences.subscribeReadingPositions((path, position) => {
+    readingPositions.set(path, position);
+  });
+  void loadReadingPositions();
   void service.scan();
 });
 
 onUnmounted(() => {
+  mounted = false;
   stopLibrary?.();
   stopPreferences?.();
+  stopReadingPositions?.();
 });
 </script>
 
@@ -284,6 +325,7 @@ onUnmounted(() => {
             :options="sortOptions"
             :label="t('library.sort')"
             icon="sort"
+            :disabled="appearance.loading"
             @update:model-value="changeSort"
           />
         </div>
@@ -293,6 +335,11 @@ onUnmounted(() => {
         :class="$style.error"
         role="alert"
       >{{ t(appearance.error === 'load' ? 'appearance.loadError' : 'appearance.saveError') }}</p>
+      <p
+        v-if="positionsLoadFailed && appearance.error !== 'load'"
+        :class="$style.status"
+        role="status"
+      >{{ t('library.progressLoadError') }}</p>
       <p
         v-if="snapshot.scanning"
         :class="$style.status"
@@ -345,10 +392,12 @@ onUnmounted(() => {
         <li v-for="book in books" :key="book.path">
           <BookCard
             :book="book"
-            :title-tooltip-enabled="preferences.profile === 'desktop'"
+            :mobile="preferences.profile === 'mobile'"
+            :progress="progressFor(book)"
             @visibility="setBookVisibility"
             @read="openReader"
-            @details="openDetails"
+            @details="(path, trigger) => openBookDialog('details', path, trigger)"
+            @actions="(path, trigger) => openBookDialog('actions', path, trigger)"
             @retry="retryMetadata"
           />
         </li>
@@ -363,15 +412,22 @@ onUnmounted(() => {
       :theme="appearance.theme"
       :settings="appearance.reader"
       :settings-visible="settingsOpen"
+      :mobile="preferences.profile === 'mobile'"
       :service="reader"
       @close="closeReader"
       @settings="openSettings"
     />
+    <BookActions
+      v-if="selectedBook && bookDialog?.kind === 'actions'"
+      :title="selectedBook.title"
+      @close="closeBookDialog"
+      @details="openActionDetails"
+    />
     <BookDetails
-      v-if="selectedBook"
+      v-else-if="selectedBook && bookDialog?.kind === 'details'"
       :key="selectedBook.path"
       :book="selectedBook"
-      @close="closeDetails"
+      @close="closeBookDialog"
       @retry="retryMetadata"
     />
     <SettingsModal

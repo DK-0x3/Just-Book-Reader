@@ -24,13 +24,19 @@ export class ReadingSession {
     readonly fingerprint: string,
     readonly position: ReadingPosition | undefined,
     readonly positionError: boolean,
-    private readonly path: string,
+    private readonly file: BookFile,
     private readonly store: ReadingStore,
   ) {}
 
-  save(cfi: string): Promise<void> {
+  save(cfi: string, progress?: number): Promise<void> {
     this.book.indexFromCfi(cfi);
-    return this.store.save(this.path, { fingerprint: this.fingerprint, cfi });
+    return this.store.save(this.file.path, {
+      fingerprint: this.fingerprint,
+      cfi,
+      fileSize: this.file.size,
+      fileMtime: this.file.mtime,
+      ...(progress === undefined ? {} : { progress }),
+    });
   }
 
   destroy(): void {
@@ -73,7 +79,7 @@ export class ReaderService {
           fingerprint,
           position?.fingerprint === fingerprint ? position : undefined,
           positionError,
-          file.path,
+          file,
           this.store,
         );
       } catch (error) {

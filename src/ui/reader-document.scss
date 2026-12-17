@@ -29,6 +29,11 @@ body :where(p, li, li > span, p > span, blockquote, blockquote > span) {
   font: inherit !important;
 }
 
+body,
+body :is(p, li, blockquote, div, h1, h2, h3, h4, h5, h6) {
+  text-align: var(--jbr-reader-alignment) !important;
+}
+
 html[data-jbr-flow='pages'],
 html[data-jbr-flow='embedded'] {
   overflow: hidden;
@@ -36,6 +41,10 @@ html[data-jbr-flow='embedded'] {
 
 html[data-jbr-flow='embedded'] body {
   display: flow-root;
+}
+
+html[data-jbr-flow='pages'] {
+  touch-action: none;
 }
 
 html[data-jbr-flow='pages'] body {

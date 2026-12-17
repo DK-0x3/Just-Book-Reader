@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { Book } from '../domain/library';
-import { isOutsideDialog } from './dialog';
+import { isOutsideDialog, keepDialogFocus } from './dialog';
 import Icon from './Icon.vue';
 
 const BYTES_PER_KIB = 1024;
@@ -49,24 +49,6 @@ function retry(): void {
   closeButton.value?.focus();
 }
 
-function keepFocus(event: KeyboardEvent): void {
-  if (event.key !== 'Tab' || !dialog.value) return;
-  const buttons = dialog.value.querySelectorAll<HTMLButtonElement>(
-    'button:not(:disabled)',
-  );
-  const first = buttons[0];
-  const last = buttons[buttons.length - 1];
-  if (!first || !last) return;
-  const active = dialog.value.ownerDocument.activeElement;
-  if (event.shiftKey && active === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && active === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
 function outsideClick(event: MouseEvent): void {
   if (startedOutside && isOutsideDialog(event, dialog.value)) close();
   startedOutside = false;
@@ -86,7 +68,7 @@ onBeforeUnmount(close);
     :aria-label="t('library.details')"
     @cancel.prevent="close"
     @close="emit('close')"
-    @keydown="keepFocus"
+    @keydown.tab="keepDialogFocus($event, dialog)"
     @pointerdown="startedOutside = isOutsideDialog($event, dialog)"
     @pointercancel="startedOutside = false"
     @click="outsideClick"

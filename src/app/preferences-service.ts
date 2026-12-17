@@ -1,5 +1,7 @@
+import type { BookSort } from '../domain/library';
 import {
   isGalleryCardSize,
+  isGallerySort,
   isGalleryTheme,
   type DeviceProfile,
   type DevicePreferences,
@@ -10,46 +12,67 @@ import {
   type PreferencesStorage,
 } from '../domain/preferences';
 import { defaultReaderSettings, type ReaderSettings } from '../domain/reader-settings';
-import type { ReadingStore } from '../domain/reader';
+import type { ReadingPosition, ReadingStore } from '../domain/reader';
 import {
   parseReaderSettings,
   readCardSize,
   readReaderSettings,
+  readSort,
   readTheme,
   withCardSize,
   withReaderSettings,
+  withSort,
   withTheme,
 } from './preferences';
-import { readPosition, withPosition } from './reading-positions';
+import { readPosition, readPositions, withPosition } from './reading-positions';
 
 type PreferenceKey = keyof DevicePreferences;
+type ReadingPositionListener = (path: string, position: ReadingPosition) => void;
+
+const defaultDevicePreferences: DevicePreferences = {
+  theme: 'obsidian',
+  cardSize: 'medium',
+  sort: 'title',
+  reader: defaultReaderSettings,
+};
 
 /** One host owns this queue; views only subscribe and request changes. */
 export class PreferencesService {
   private state: PreferencesSnapshot = {
-    theme: 'obsidian',
-    cardSize: 'medium',
-    reader: defaultReaderSettings,
+    ...defaultDevicePreferences,
     loading: true,
     saving: false,
   };
   private listeners = new Set<(value: PreferencesSnapshot) => void>();
+  private readingListeners = new Set<ReadingPositionListener>();
   private loading?: Promise<void>;
   private writeQueue = Promise.resolve();
   private pendingWriteCount = 0;
-  private confirmed: DevicePreferences = { theme: 'obsidian', cardSize: 'medium', reader: defaultReaderSettings };
-  private latestRequestIds: Record<PreferenceKey, number> = { theme: 0, cardSize: 0, reader: 0 };
+  private confirmed = defaultDevicePreferences;
+  private latestRequestIds: Record<PreferenceKey, number> = { theme: 0, cardSize: 0, sort: 0, reader: 0 };
+  private loadErrors = new Set<PreferenceKey>();
   private saveErrors = new Set<PreferenceKey>();
-  private readerLoadFailed = false;
   private disposed = false;
   readonly readingStore: ReadingStore = {
+    loadAll: async () => {
+      await this.writeQueue;
+      return readPositions(await this.storage.read(), this.profile);
+    },
     load: async path => {
       await this.writeQueue;
       return readPosition(await this.storage.read(), this.profile, path);
     },
     save: (path, position) => {
       if (this.disposed) return Promise.reject(new Error('preferences-closed'));
-      const write = this.writeQueue.then(() => this.storage.update(data => withPosition(data, this.profile, path, position)));
+      const write = this.writeQueue.then(async () => {
+        let saved: ReadingPosition | undefined;
+        await this.storage.update(data => {
+          const updated = withPosition(data, this.profile, path, position);
+          saved = readPosition(updated, this.profile, path);
+          return updated;
+        });
+        if (saved) for (const listener of this.readingListeners) listener(path, saved);
+      });
       this.writeQueue = write.catch(() => {});
       return write;
     },
@@ -70,6 +93,14 @@ export class PreferencesService {
     };
   }
 
+  subscribeReadingPositions(listener: ReadingPositionListener): () => void {
+    if (this.disposed) return () => {};
+    this.readingListeners.add(listener);
+    return () => {
+      this.readingListeners.delete(listener);
+    };
+  }
+
   load(): Promise<void> {
     return this.loading ??= this.read();
   }
@@ -77,21 +108,29 @@ export class PreferencesService {
   private async read(): Promise<void> {
     try {
       const data = await this.storage.read();
-      let reader = defaultReaderSettings;
+      let reader = defaultDevicePreferences.reader;
+      let sort = defaultDevicePreferences.sort;
       try {
         reader = readReaderSettings(data, this.profile);
       } catch {
-        this.readerLoadFailed = true;
+        this.loadErrors.add('reader');
+      }
+      try {
+        sort = readSort(data, this.profile);
+      } catch {
+        this.loadErrors.add('sort');
       }
       this.confirmed = {
         theme: readTheme(data, this.profile),
         cardSize: readCardSize(data, this.profile),
+        sort,
         reader,
       };
       this.publish({
         ...this.state,
         theme: this.latestRequestIds.theme ? this.state.theme : this.confirmed.theme,
         cardSize: this.latestRequestIds.cardSize ? this.state.cardSize : this.confirmed.cardSize,
+        sort: this.latestRequestIds.sort ? this.state.sort : this.confirmed.sort,
         reader: this.latestRequestIds.reader ? this.state.reader : this.confirmed.reader,
         loading: false,
         error: this.preferenceError(),
@@ -111,6 +150,11 @@ export class PreferencesService {
     return this.update('cardSize', cardSize, data => withCardSize(data, this.profile, cardSize));
   }
 
+  setSort(sort: BookSort): Promise<boolean> {
+    if (!isGallerySort(sort)) return Promise.resolve(false);
+    return this.update('sort', sort, data => withSort(data, this.profile, sort));
+  }
+
   setReaderSettings(settings: ReaderSettings): Promise<boolean> {
     let validated: ReaderSettings;
     try {
@@ -123,7 +167,7 @@ export class PreferencesService {
 
   private preferenceError(): PreferencesSnapshot['error'] {
     if (this.saveErrors.size) return 'save';
-    return this.readerLoadFailed ? 'load' : undefined;
+    return this.loadErrors.size ? 'load' : undefined;
   }
 
   private update<Key extends PreferenceKey>(
@@ -146,7 +190,7 @@ export class PreferencesService {
       let saved = false;
       try {
         await this.storage.update(change);
-        if (key === 'reader') this.readerLoadFailed = false;
+        this.loadErrors.delete(key);
         this.confirmed = { ...this.confirmed, [key]: value };
         saved = true;
       } catch {
@@ -175,6 +219,7 @@ export class PreferencesService {
   dispose(): void {
     this.disposed = true;
     this.listeners.clear();
+    this.readingListeners.clear();
   }
 
   private publish(value: PreferencesSnapshot): void {

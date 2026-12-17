@@ -1,8 +1,12 @@
-export const readingModes = ['chapters', 'pages', 'scroll'] as const;
+export const readingScopes = ['chapters', 'book'] as const;
+export const readingNavigations = ['pages', 'scroll'] as const;
+export const readerAlignments = ['left', 'justify', 'center', 'right'] as const;
 export const readerFonts = ['default', 'serif', 'sans', 'mono'] as const;
 
 export interface ReaderSettings {
-  readonly mode: (typeof readingModes)[number];
+  readonly scope: (typeof readingScopes)[number];
+  readonly navigation: (typeof readingNavigations)[number];
+  readonly alignment: (typeof readerAlignments)[number];
   readonly font: (typeof readerFonts)[number];
   readonly fontSize: number;
   readonly lineHeight: number;
@@ -10,7 +14,9 @@ export interface ReaderSettings {
 }
 
 export const defaultReaderSettings: ReaderSettings = {
-  mode: 'chapters',
+  scope: 'chapters',
+  navigation: 'scroll',
+  alignment: 'left',
   font: 'default',
   fontSize: 18,
   lineHeight: 1.7,
@@ -25,8 +31,16 @@ export const typographyLimits = {
 
 export type TypographySetting = keyof typeof typographyLimits;
 
-export function isReadingMode(value: unknown): value is ReaderSettings['mode'] {
-  return readingModes.some(mode => mode === value);
+export function isReadingScope(value: unknown): value is ReaderSettings['scope'] {
+  return readingScopes.some(scope => scope === value);
+}
+
+export function isReadingNavigation(value: unknown): value is ReaderSettings['navigation'] {
+  return readingNavigations.some(navigation => navigation === value);
+}
+
+export function isReaderAlignment(value: unknown): value is ReaderSettings['alignment'] {
+  return readerAlignments.some(alignment => alignment === value);
 }
 
 export function isReaderFont(value: unknown): value is ReaderSettings['font'] {

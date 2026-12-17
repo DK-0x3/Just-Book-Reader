@@ -21,6 +21,8 @@
     "noResults": "По вашему запросу книги не найдены.",
     "details": "Сведения о книге",
     "openDetails": "Сведения о книге «{title}»",
+    "actions": "Действия с книгой",
+    "openActions": "Действия с книгой «{title}»",
     "close": "Закрыть",
     "unknownAuthor": "Без автора",
     "file": "Файл",
@@ -33,6 +35,8 @@
     "bytes": "Б",
     "kib": "КиБ",
     "mib": "МиБ",
+    "progress": "Прогресс чтения",
+    "progressLoadError": "Не удалось загрузить сохранённый прогресс чтения.",
     "progressUnavailable": "Прогресс чтения пока недоступен"
   },
   "commands": {
@@ -94,12 +98,18 @@
     "fixedLayout": "Книги EPUB с фиксированной вёрсткой пока не поддерживаются.",
     "retry": "Попробовать снова",
     "previousPage": "Предыдущая страница",
-    "nextPage": "Следующая страница"
+    "nextPage": "Следующая страница",
+    "progress": "Прогресс всей книги",
+    "bookPage": "Стр. {page} из {total} · {percent}%",
+    "progressIndexing": "Рассчитываем прогресс чтения…",
+    "progressUnavailable": "Прогресс чтения недоступен."
   },
   "settings": {
     "title": "Настройки",
     "reading": "Чтение",
-    "mode": "Режим чтения",
+    "scope": "Область чтения",
+    "navigation": "Пролистывание",
+    "alignment": "Выравнивание текста",
     "font": "Шрифт",
     "fontSize": "Размер текста",
     "lineHeight": "Межстрочный интервал",
@@ -107,10 +117,19 @@
     "appearance": "Оформление",
     "increase": "Увеличить «{setting}»",
     "decrease": "Уменьшить «{setting}»",
-    "modes": {
+    "scopes": {
       "chapters": "По главам",
-      "pages": "По страницам",
-      "scroll": "Непрерывная прокрутка"
+      "book": "Вся книга"
+    },
+    "navigations": {
+      "pages": "Страницы",
+      "scroll": "Прокрутка"
+    },
+    "alignments": {
+      "left": "По левому краю",
+      "justify": "По ширине",
+      "center": "По центру",
+      "right": "По правому краю"
     },
     "fonts": {
       "default": "По умолчанию",

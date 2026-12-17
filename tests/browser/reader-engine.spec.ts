@@ -49,6 +49,51 @@ for (const navigation of ['nav', 'ncx', 'missing', 'broken'] as const) {
   });
 }
 
+test('indexes table text at the same CFIs when HTML inserts column and row groups', async ({ page }) => {
+  await page.goto('/');
+  const firstChapter = chapter(
+    `<p>${'a'.repeat(1_024)}</p><table><col/> <!-- column --> <col/>
+      <tr><td id="row-a">${'b'.repeat(2_048)}</td></tr>
+      <tr><td id="row-b">${'c'.repeat(2_048)}</td></tr></table><p id="after">${'d'.repeat(1_024)}</p>`,
+  );
+  const bytes = [...await makeReaderEpub({
+    firstChapter,
+    files: { 'OPS/Text/chapter two.xhtml': chapter('') },
+  })];
+  const result = await page.evaluate(async ({ bytes, firstChapter }) => {
+    const modulePath = '/src/infrastructure/epub/reader-engine.ts';
+    const { ReaderEngine } = await import(modulePath) as typeof import('../../src/infrastructure/epub/reader-engine');
+    const reader = await ReaderEngine.open(new Uint8Array(bytes).buffer, new AbortController().signal);
+    try {
+      const parser = new DOMParser();
+      const implicit = parser.parseFromString(firstChapter, 'text/html');
+      const prepared = parser.parseFromString(await reader.chapter(0), 'text/html');
+      const points = [
+        ['row-a', 0], ['row-a', 1_792], ['row-b', 0], ['row-b', 1_792], ['after', 0],
+      ] as const;
+      const cfis = (document: Document) => points.map(([id, offset]) => {
+        const text = document.getElementById(id)?.firstChild;
+        if (!text) throw new Error('Missing fixture text');
+        const range = document.createRange();
+        range.setStart(text, offset);
+        range.collapse(true);
+        return reader.cfi(range, 0);
+      });
+      await reader.indexProgress();
+      const positions = cfis(prepared);
+      return {
+        originalPositions: cfis(implicit),
+        positions,
+        percentages: positions.map(cfi => reader.progress(cfi)?.percent),
+      };
+    } finally {
+      reader.destroy();
+    }
+  }, { bytes, firstChapter });
+  expect(result.positions).toEqual(result.originalPositions);
+  expect(result.percentages).toEqual([17, 46, 50, 79, 83]);
+});
+
 test('prepared chapter executes no scripts and requests no remote resources in a sandbox', async ({ page }) => {
   const remote: string[] = [];
   await page.route('https://example.invalid/**', route => {

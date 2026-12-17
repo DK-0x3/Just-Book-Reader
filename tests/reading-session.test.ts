@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { PreferencesService } from '../src/app/preferences-service';
-import { readPosition, withPosition } from '../src/app/reading-positions';
+import { readPosition, readPositions, withPosition } from '../src/app/reading-positions';
 import { bookFingerprint, ReaderService } from '../src/app/reader-service';
 import type { PreferencesStorage } from '../src/domain/preferences';
 import type { ReaderBook, ReaderSource, ReadingStore } from '../src/domain/reader';
@@ -27,6 +27,7 @@ function book(): ReaderBook {
   return {
     title: 'Test', chapters: [{ index: 0, href: 'one', label: 'One' }], toc: [],
     chapter: vi.fn(async () => ''), target: vi.fn(() => ({ index: 0, fragment: '' })),
+    indexProgress: vi.fn(async () => {}), progress: vi.fn(),
     indexFromCfi: vi.fn(() => 0), cfi: vi.fn(() => position.cfi),
     range: vi.fn(), destroy: vi.fn(),
   };
@@ -59,6 +60,69 @@ describe('reading positions in device profiles', () => {
         expect(() => withPosition(data, 'desktop', file.path, position)).toThrow();
         expect(JSON.stringify(data)).toBe(before);
       });
+
+  it('lists only the active profile and clears known statistics when its fingerprint changes', () => {
+    const saved = { ...position, progress: 0, fileSize: file.size, fileMtime: file.mtime };
+    const original = {
+      schemaVersion: 1,
+      profiles: {
+        desktop: { readingPositions: { [file.path]: { ...saved, extra: true }, 'old.epub': position } },
+        mobile: { readingPositions: { [file.path]: { ...saved, progress: 100 } } },
+      },
+    };
+    expect(readPositions(original, 'desktop')).toEqual(new Map([[file.path, saved], ['old.epub', position]]));
+    expect(readPositions(original, 'mobile').get(file.path)?.progress).toBe(100);
+    expect(readPositions(undefined, 'desktop').size).toBe(0);
+
+    const earlier = withPosition(original, 'mobile', file.path, { ...position, progress: 27 });
+    expect(readPosition(earlier, 'mobile', file.path)).toEqual({ ...saved, progress: 27 });
+    const replacement = { ...position, fingerprint: 'sha256:' + 'b'.repeat(64) };
+    const updated = withPosition(original, 'desktop', file.path, replacement);
+    expect(readPosition(updated, 'desktop', file.path)).toEqual(replacement);
+    expect(updated).toEqual({
+      schemaVersion: 1,
+      profiles: {
+        desktop: { readingPositions: { [file.path]: { ...replacement, extra: true }, 'old.epub': position } },
+        mobile: original.profiles.mobile,
+      },
+    });
+  });
+
+  it.each([{ progress: -1 }, { progress: 101 }, { progress: NaN }, { progress: '25' },
+  { fileSize: -1 }, { fileSize: 1.5 }, { fileMtime: Infinity }])(
+    'rejects invalid stored statistics and preserves the source document: %j', extras => {
+      const invalid = { ...position, ...extras };
+      const data = { schemaVersion: 1, profiles: { desktop: { readingPositions: { [file.path]: invalid } } } };
+      expect(() => readPositions(data, 'desktop')).toThrow('invalid-reading-position');
+      expect(() => readPosition(data, 'desktop', file.path)).toThrow('invalid-reading-position');
+      expect(() => withPosition(data, 'desktop', file.path, position)).toThrow('invalid-reading-position');
+      expect(data.profiles.desktop.readingPositions[file.path]).toBe(invalid);
+    });
+
+  it('notifies subscribers only after commit with the merged reading position', async () => {
+    const memory = storage();
+    const service = new PreferencesService(memory.adapter, 'desktop');
+    const listener = vi.fn();
+    const stop = service.subscribeReadingPositions(listener);
+    const saved = { ...position, progress: 0, fileSize: file.size, fileMtime: file.mtime };
+    vi.mocked(memory.adapter.update).mockImplementationOnce(async change => {
+      change(undefined);
+      throw new Error('incomplete-save');
+    });
+    await expect(service.readingStore.save(file.path, saved)).rejects.toThrow('incomplete-save');
+    expect(listener).not.toHaveBeenCalled();
+
+    const saving = service.readingStore.save(file.path, saved);
+    expect(listener).not.toHaveBeenCalled();
+    expect(await service.readingStore.loadAll()).toEqual(new Map([[file.path, saved]]));
+    await saving;
+    expect(listener).toHaveBeenLastCalledWith(file.path, saved);
+    await service.readingStore.save(file.path, { ...position, progress: 42 });
+    expect(listener).toHaveBeenLastCalledWith(file.path, { ...saved, progress: 42 });
+    stop();
+    await service.readingStore.save(file.path, { ...position, progress: 11 });
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
 
   it('uses one queue for appearance and position writes and recovers after a failed save', async () => {
     const memory = storage();
@@ -99,13 +163,18 @@ describe('reader opening and fingerprint', () => {
     const data = new Uint8Array([1, 2, 3]).buffer;
     const fingerprint = await bookFingerprint(data, file);
     const source: ReaderSource = { read: vi.fn(async () => data) };
-    const store: ReadingStore = { load: vi.fn(async () => ({ ...position, fingerprint })), save: vi.fn(async () => {}) };
+    const store: ReadingStore = {
+      load: vi.fn(async () => ({ ...position, fingerprint })), loadAll: vi.fn(), save: vi.fn(async () => {}),
+    };
     const opened = book();
     const service = new ReaderService(source, store, async () => opened);
     const session = await service.open(file, new AbortController().signal);
     expect(session.position).toEqual({ ...position, fingerprint });
-    await session.save(position.cfi);
-    expect(store.save).toHaveBeenCalledWith(file.path, { ...position, fingerprint });
+    await session.save(position.cfi, 19);
+    expect(store.save).toHaveBeenCalledWith(file.path, {
+      ...position, fingerprint, progress: 19, fileSize: file.size, fileMtime: file.mtime,
+    });
+    expect(store.loadAll).not.toHaveBeenCalled();
     session.destroy();
     expect(opened.destroy).toHaveBeenCalledOnce();
     vi.mocked(store.load).mockResolvedValueOnce(position);
@@ -121,7 +190,7 @@ describe('reader opening and fingerprint', () => {
         finish = resolve;
       }))
     };
-    const store: ReadingStore = { load: vi.fn(), save: vi.fn() };
+    const store: ReadingStore = { load: vi.fn(), loadAll: vi.fn(), save: vi.fn() };
     const open = vi.fn(async () => book());
     const service = new ReaderService(source, store, open);
     await expect(service.open({ ...file, size: MAX_EPUB_BYTES + 1 }, new AbortController().signal)).rejects.toThrow('too-large');
@@ -147,7 +216,7 @@ describe('reader opening and fingerprint', () => {
         finish = resolve;
       }))
     };
-    const service = new ReaderService(source, { load: async () => undefined, save: async () => {} }, async () => book(), budget);
+    const service = new ReaderService(source, { load: vi.fn(), loadAll: vi.fn(), save: vi.fn() }, async () => book(), budget);
     const queued = new AbortController();
     const waiting = service.open(file, queued.signal);
     queued.abort();
@@ -176,7 +245,7 @@ describe('reader opening and fingerprint', () => {
     const controller = new AbortController();
     const opened = book();
     const service = new ReaderService({ read: async () => new ArrayBuffer(3) },
-      { load: async () => undefined, save: async () => {} }, async () => {
+      { load: vi.fn(), loadAll: vi.fn(), save: vi.fn() }, async () => {
         controller.abort();
         return opened;
       });

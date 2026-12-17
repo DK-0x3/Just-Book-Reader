@@ -1,5 +1,7 @@
+import type { BookSort } from '../domain/library';
 import {
   isGalleryCardSize,
+  isGallerySort,
   isGalleryTheme,
   type DeviceProfile,
   type GalleryCardSize,
@@ -8,8 +10,10 @@ import {
 } from '../domain/preferences';
 import {
   defaultReaderSettings,
+  isReaderAlignment,
   isReaderFont,
-  isReadingMode,
+  isReadingNavigation,
+  isReadingScope,
   validTypographyValue,
   type ReaderSettings,
 } from '../domain/reader-settings';
@@ -52,6 +56,13 @@ export function readCardSize(data: unknown, profile: DeviceProfile): GalleryCard
   return value;
 }
 
+export function readSort(data: unknown, profile: DeviceProfile): BookSort {
+  const value = profileData(validatePreferences(data), profile).gallerySort;
+  if (value === undefined) return 'title';
+  if (!isGallerySort(value)) throw new Error('invalid-sort');
+  return value;
+}
+
 export function withSettings(data: unknown, profile: DeviceProfile, settings: PreferencesData): PreferencesData {
   const record = validatePreferences(data);
   readTheme(record, profile);
@@ -75,11 +86,19 @@ export function withCardSize(data: unknown, profile: DeviceProfile, cardSize: Ga
   return withSettings(data, profile, { galleryCardSize: cardSize });
 }
 
+export function withSort(data: unknown, profile: DeviceProfile, sort: BookSort): PreferencesData {
+  if (!isGallerySort(sort)) throw new Error('invalid-sort');
+  readSort(data, profile);
+  return withSettings(data, profile, { gallerySort: sort });
+}
+
 export function parseReaderSettings(value: unknown): ReaderSettings {
   if (!isRecord(value)) throw new Error('invalid-reader-settings');
-  const { mode, font, fontSize, lineHeight, margin } = value;
+  const { scope, navigation, alignment, font, fontSize, lineHeight, margin } = value;
   if (
-    !isReadingMode(mode)
+    !isReadingScope(scope)
+    || !isReadingNavigation(navigation)
+    || !isReaderAlignment(alignment)
     || !isReaderFont(font)
     || !validTypographyValue('fontSize', fontSize)
     || !validTypographyValue('lineHeight', lineHeight)
@@ -87,13 +106,23 @@ export function parseReaderSettings(value: unknown): ReaderSettings {
   ) {
     throw new Error('invalid-reader-settings');
   }
-  return { mode, font, fontSize, lineHeight, margin };
+  return { scope, navigation, alignment, font, fontSize, lineHeight, margin };
+}
+
+function legacyReadingMode(mode: unknown): Partial<ReaderSettings> {
+  switch (mode) {
+    case undefined: return {};
+    case 'chapters': return { scope: 'chapters', navigation: 'scroll' };
+    case 'pages': return { scope: 'book', navigation: 'pages' };
+    case 'scroll': return { scope: 'book', navigation: 'scroll' };
+    default: throw new Error('invalid-reader-settings');
+  }
 }
 
 function storedReaderSettings(value: unknown): ReaderSettings {
   if (value === undefined) return defaultReaderSettings;
   if (!isRecord(value)) throw new Error('invalid-reader-settings');
-  return parseReaderSettings({ ...defaultReaderSettings, ...value });
+  return parseReaderSettings({ ...defaultReaderSettings, ...legacyReadingMode(value.mode), ...value });
 }
 
 export function readReaderSettings(data: unknown, profile: DeviceProfile): ReaderSettings {
@@ -103,7 +132,8 @@ export function readReaderSettings(data: unknown, profile: DeviceProfile): Reade
 export function withReaderSettings(data: unknown, profile: DeviceProfile, settings: ReaderSettings): PreferencesData {
   const previous = profileData(validatePreferences(data), profile).readerSettings;
   storedReaderSettings(previous);
+  const { mode: _legacyMode, ...stored } = isRecord(previous) ? previous : {};
   return withSettings(data, profile, {
-    readerSettings: { ...(isRecord(previous) ? previous : {}), ...parseReaderSettings(settings) },
+    readerSettings: { ...stored, ...parseReaderSettings(settings) },
   });
 }

@@ -4,3 +4,19 @@ export function isOutsideDialog(event: MouseEvent, dialog: HTMLElement | undefin
   return event.clientX < bounds.left || event.clientX > bounds.right
     || event.clientY < bounds.top || event.clientY > bounds.bottom;
 }
+
+export function keepDialogFocus(event: KeyboardEvent, dialog: HTMLDialogElement | undefined): void {
+  if (!dialog) return;
+  const buttons = dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+  const first = buttons[0];
+  const last = buttons[buttons.length - 1];
+  if (!first || !last) return;
+  const active = dialog.ownerDocument.activeElement;
+  if (event.shiftKey && active === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
