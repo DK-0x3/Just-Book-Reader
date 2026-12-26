@@ -80,6 +80,55 @@ describe('theme preference format', () => {
 });
 
 describe('host preference service', () => {
+  it('refreshes gallery preferences and progress together without reloading unchanged reader settings', async () => {
+    const s = memoryStorage();
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    await service.setTheme('dark');
+    const reader = service.snapshot().reader;
+    const saved = { fingerprint: 'stat:12:34', cfi: 'epubcfi(/6/2!/4/2/1:10)', progress: 64 };
+    s.replace({
+      schemaVersion: 1,
+      profiles: {
+        desktop: { galleryTheme: 'sepia', readerSettings: { ...reader }, readingPositions: { 'Test.epub': saved } },
+        mobile: { galleryTheme: 'light' },
+      },
+    });
+    expect((await service.refresh()).get('Test.epub')).toEqual(saved);
+    expect(service.snapshot().theme).toBe('sepia');
+    expect(service.snapshot().reader).toBe(reader);
+    s.replace({ schemaVersion: 2 });
+    await expect(service.refresh()).rejects.toThrow();
+    expect(service.snapshot()).toMatchObject({ theme: 'sepia', error: 'load' });
+    expect(s.data()).toEqual({ schemaVersion: 2 });
+    s.replace(undefined);
+    expect((await service.refresh()).size).toBe(0);
+    expect(service.snapshot()).toMatchObject({ theme: 'obsidian', error: undefined });
+    expect(s.storage.update).toHaveBeenCalledOnce();
+  });
+
+  it('preserves a choice made during refresh and observes previously queued writes', async () => {
+    const s = memoryStorage();
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    const gate = deferred();
+    const read = s.storage.read;
+    s.storage.read = vi.fn(async () => {
+      await gate.promise;
+      return read();
+    });
+    const saved = { fingerprint: 'stat:12:34', cfi: 'epubcfi(/6/2!/4/2/1:10)', progress: 25 };
+    const write = service.readingStore.save('Test.epub', saved);
+    const refreshing = service.refresh();
+    await vi.waitFor(() => expect(s.storage.read).toHaveBeenCalledOnce(), { interval: 1 });
+    const changing = service.setTheme('light');
+    gate.resolve();
+    expect((await refreshing).get('Test.epub')).toEqual(saved);
+    expect(service.snapshot().theme).toBe('light');
+    await Promise.all([write, changing]);
+    expect(readTheme(s.data(), 'desktop')).toBe('light');
+  });
+
   it('loads once, notifies subscribers and keeps the selected device profile', async () => {
     const s = memoryStorage({ schemaVersion: 1, profiles: { desktop: { galleryTheme: 'light' }, mobile: { galleryTheme: 'eink' } } });
     const service = new PreferencesService(s.storage, 'mobile');

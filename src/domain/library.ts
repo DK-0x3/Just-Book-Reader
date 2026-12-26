@@ -53,8 +53,6 @@ export type VaultChange =
 
 /** Host-specific file access; metadata parsing belongs to a separate reader. */
 export interface BookVault {
-  /** A browser with no selected files cannot reconcile a previous session's cache yet. */
-  readonly canPruneCache?: boolean;
   list(): Promise<readonly BookFile[]>;
   read(file: BookFile, signal: AbortSignal): Promise<ArrayBuffer>;
   subscribe(listener: (change: VaultChange) => void): () => void;
@@ -62,6 +60,10 @@ export interface BookVault {
 
 export function isEpubPath(path: string): boolean {
   return path.toLowerCase().endsWith('.epub');
+}
+
+export function affectsBook(path: string, changedPath: string): boolean {
+  return path === changedPath || path.startsWith(`${changedPath}/`);
 }
 
 export type BookSort = 'title' | 'author';

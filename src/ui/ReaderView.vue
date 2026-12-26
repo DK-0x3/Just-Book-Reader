@@ -11,7 +11,7 @@ import { ChapterRenderer, type ReaderViewport, type RendererEvents } from './cha
 import { ContinuousRenderer } from './continuous-renderer';
 import Icon from './Icon.vue';
 
-const AUTOSAVE_DELAY_MS = 600;
+const AUTOSAVE_DELAY_MS = 400;
 const PAGE_EDGE_WIDTH_PX = 64;
 const props = defineProps<{
   file: BookFile;
@@ -54,14 +54,7 @@ let settingsCfi: string | undefined;
 let openController: AbortController | undefined;
 let renderer: ReaderViewport | undefined;
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
-let lastSavedCfi: string | undefined;
-let lastSaveHadProgress = false;
-let pendingSave: {
-  cfi: string;
-  hasProgress: boolean;
-  promise: Promise<boolean>;
-} | undefined;
-let pendingSaves = 0;
+let latestWrite: Promise<void> | undefined;
 let navigationRequestId = 0;
 let navigationQueue = Promise.resolve();
 let disposed = false;
@@ -120,13 +113,14 @@ function recordPosition(cfi: string): void {
 }
 
 function capturePosition(): string | undefined {
-  const cfi = renderer?.capture();
+  // Hidden workspace tabs have no viewport from which to compute a CFI or the book end.
+  const cfi = root.value?.clientHeight ? renderer?.capture() : undefined;
   if (cfi) recordPosition(cfi);
   return currentPosition.value?.cfi;
 }
 
 function positionChanged(cfi: string, chapter: number): void {
-  if (disposed) return;
+  if (disposed || !root.value?.clientHeight) return;
   recordPosition(cfi);
   chapterIndex.value = chapter;
   scheduleAutosave();
@@ -142,39 +136,31 @@ function startProgressIndex(reading: ReadingSession): void {
   });
 }
 
-function flush(): Promise<boolean> {
+async function flush(final = false): Promise<boolean> {
   clearAutosave();
-  if (!loading.value && !props.settingsVisible) capturePosition();
-  const cfi = currentPosition.value?.cfi;
   const reading = session.value;
-  if (!cfi || !reading) return Promise.resolve(true);
-  const percent = progress.value?.percent;
-  const hasProgress = percent !== undefined;
-  // An index that finishes after the initial save can add progress to the same CFI once.
-  if (pendingSave?.cfi === cfi && (pendingSave.hasProgress || !hasProgress)) return pendingSave.promise;
-  if (!pendingSave && cfi === lastSavedCfi && (lastSaveHadProgress || !hasProgress)) return Promise.resolve(true);
-  pendingSaves++;
-  saving.value = true;
-  const write = (async () => {
-    try {
-      await reading.save(cfi, percent);
-      lastSavedCfi = cfi;
-      lastSaveHadProgress = hasProgress;
-      if (!disposed) saveError.value = false;
-      return true;
-    } catch {
-      if (!disposed) saveError.value = true;
-      return false;
-    } finally {
-      pendingSaves--;
-      if (!disposed) saving.value = pendingSaves > 0;
+  if (disposed || skipFinalSave) return true;
+  if (final) skipFinalSave = true;
+  if (!reading) return true;
+  let write: Promise<void> | undefined;
+  try {
+    if (!loading.value && !props.settingsVisible) capturePosition();
+    const cfi = currentPosition.value?.cfi;
+    if (!cfi) return true;
+    write = reading.save(cfi, progress.value?.percent);
+    if (write !== latestWrite) {
+      latestWrite = write;
+      saving.value = true;
     }
-  })();
-  pendingSave = { cfi, hasProgress, promise: write };
-  void write.then(() => {
-    if (pendingSave?.promise === write) pendingSave = undefined;
-  });
-  return write;
+    await write;
+    if (!disposed && write === latestWrite) saveError.value = false;
+    return true;
+  } catch {
+    if (!disposed && (!write || write === latestWrite)) saveError.value = true;
+    return false;
+  } finally {
+    if (!disposed && write === latestWrite) saving.value = false;
+  }
 }
 
 const rendererEvents: RendererEvents = {
@@ -301,8 +287,8 @@ async function start(): Promise<void> {
   currentPosition.value = undefined;
   progressIndex.value = 'pending';
   settingsCfi = undefined;
-  lastSavedCfi = undefined;
-  lastSaveHadProgress = false;
+  latestWrite = undefined;
+  saving.value = false;
   try {
     const reading = await props.service.open(props.file, signal);
     if (disposed || signal.aborted) {
@@ -373,8 +359,10 @@ function onReaderKey(event: KeyboardEvent): void {
 async function close(): Promise<void> {
   if (closing.value) return;
   closing.value = true;
-  if (await flush()) emit('close');
+  const saved = await flush();
+  if (disposed) return;
   closing.value = false;
+  if (saved) emit('close');
 }
 
 function retry(): void {
@@ -396,6 +384,10 @@ function pageHidden(): void {
   void flush();
 }
 
+function visibilityChanged(): void {
+  if (root.value?.ownerDocument.visibilityState === 'hidden') void flush();
+}
+
 function leaveWithoutSaving(): void {
   skipFinalSave = true;
   emit('close');
@@ -405,16 +397,19 @@ watch(() => props.theme, () => renderer?.updateTheme(), { flush: 'post' });
 
 onMounted(() => {
   back.value?.focus();
-  frame.value?.ownerDocument.defaultView?.addEventListener('pagehide', pageHidden);
+  const document = root.value?.ownerDocument;
+  document?.addEventListener('visibilitychange', visibilityChanged);
+  document?.defaultView?.addEventListener('pagehide', pageHidden);
   void start();
 });
 
 onBeforeUnmount(() => {
-  if (!skipFinalSave) void flush();
+  void flush();
   disposed = true;
   navigationRequestId++;
-  clearAutosave();
-  frame.value?.ownerDocument.defaultView?.removeEventListener('pagehide', pageHidden);
+  const document = root.value?.ownerDocument;
+  document?.removeEventListener('visibilitychange', visibilityChanged);
+  document?.defaultView?.removeEventListener('pagehide', pageHidden);
   openController?.abort();
   renderer?.destroy();
   session.value?.destroy();
@@ -427,7 +422,6 @@ defineExpose({ flush });
   <section
     ref="root"
     :class="$style.reader"
-    data-testid="reader"
     :aria-label="t('reader.label')"
     :aria-busy="loading"
     tabindex="-1"
@@ -501,7 +495,7 @@ defineExpose({ flush });
       <button
         :class="$style.control"
         type="button"
-        @click="flush"
+        @click="flush()"
       >{{ t('reader.retrySave') }}</button>
       <button
         :class="$style.control"
@@ -521,11 +515,6 @@ defineExpose({ flush });
         @click="retry"
       >{{ t('reader.retry') }}</button>
     </div>
-    <p
-      v-if="session"
-      :class="$style.chapter"
-      data-testid="reader-chapter"
-    >{{ chapterLabel }}</p>
     <div
       :class="$style.viewport"
       @pointermove="hoverViewport"
@@ -552,13 +541,11 @@ defineExpose({ flush });
         role="region"
         :aria-label="t('reader.document')"
         tabindex="0"
-        data-testid="continuous-scroll"
       />
       <template v-if="session && paginated && !loadError && !contentsOpen">
         <button
           :class="[$style.edge, $style.previousEdge, { [$style.edgeVisible]: mobile || hoveredEdge === -1 }]"
           type="button"
-          data-testid="reader-previous-edge"
           :aria-label="t('reader.previousPage')"
           :aria-disabled="previousEdgeDisabled"
           aria-keyshortcuts="ArrowLeft"
@@ -570,7 +557,6 @@ defineExpose({ flush });
         <button
           :class="[$style.edge, $style.nextEdge, { [$style.edgeVisible]: mobile || hoveredEdge === 1 }]"
           type="button"
-          data-testid="reader-next-edge"
           :aria-label="t('reader.nextPage')"
           :aria-disabled="nextEdgeDisabled"
           aria-keyshortcuts="ArrowRight"
@@ -591,22 +577,29 @@ defineExpose({ flush });
         @close="closeContents"
       />
     </div>
-    <footer v-if="session && !loadError" :class="$style.footer">
-      <template v-if="progress">
-        <div
-          :class="$style.progress"
-          role="progressbar"
-          :aria-label="t('reader.progress')"
-          :aria-valuenow="progress.percent"
-          :aria-valuetext="progressLabel"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <div :class="$style.progressValue" :style="{ width: `${progress.percent}%` }" />
-        </div>
-        <p aria-hidden="true">{{ progressLabel }}</p>
-      </template>
-      <p v-else role="status">{{ t(progressIndex === 'complete' ? 'reader.progressUnavailable' : 'reader.progressIndexing') }}</p>
+    <footer v-if="session && (!loadError || currentPosition)" :class="$style.footer">
+      <div
+        v-if="progress"
+        :class="$style.progress"
+        role="progressbar"
+        :aria-label="t('reader.progress')"
+        :aria-valuenow="progress.percent"
+        :aria-valuetext="progressLabel"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <div :class="$style.progressValue" :style="{ width: `${progress.percent}%` }" />
+      </div>
+      <span :class="$style.chapter">{{ chapterLabel }}</span>
+      <div :class="$style.positionDetails">
+        <span v-if="!wholeBook">
+          {{ t('reader.chapterCount', { current: chapterIndex + 1, total: session.book.chapters.length }) }}
+        </span>
+        <span v-if="progress" aria-hidden="true">{{ progressLabel }}</span>
+        <span v-else role="status">
+          {{ t(progressIndex === 'complete' ? 'reader.progressUnavailable' : 'reader.progressIndexing') }}
+        </span>
+      </div>
     </footer>
   </section>
 </template>
@@ -657,13 +650,6 @@ defineExpose({ flush });
 
 .settingsButton {
   --no-tooltip: true;
-}
-
-.chapter {
-  flex: none;
-  margin: 8px 20px;
-  color: var(--jbr-muted);
-  font-size: 12px;
 }
 
 .notice {
@@ -739,6 +725,12 @@ defineExpose({ flush });
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 
+  &::after {
+    display: block;
+    height: max(0px, 100% - var(--jbr-last-chapter-height, 100%));
+    content: '';
+  }
+
   > iframe {
     display: block;
     width: 100%;
@@ -759,19 +751,32 @@ defineExpose({ flush });
 .footer {
   display: grid;
   flex: none;
-  grid-template-rows: 3px auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 3px auto auto;
   gap: 5px;
   padding: 6px 20px;
   border-top: 1px solid var(--jbr-border);
   color: var(--jbr-muted);
   font-size: 12px;
   line-height: 1.4;
+  text-align: center;
+}
 
-  p {
-    grid-row: 2;
-    margin: 0;
-    text-align: center;
-  }
+.chapter {
+  grid-row: 2;
+  color: var(--jbr-text);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.positionDetails {
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 18px;
 }
 
 .progress {

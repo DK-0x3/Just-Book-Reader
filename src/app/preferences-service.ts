@@ -102,12 +102,24 @@ export class PreferencesService {
   }
 
   load(): Promise<void> {
-    return this.loading ??= this.read();
+    return this.loading ??= this.read().then(() => {});
   }
 
-  private async read(): Promise<void> {
+  refresh(): Promise<ReadonlyMap<string, ReadingPosition>> {
+    const requests = { ...this.latestRequestIds };
+    const refresh = this.writeQueue.then(async () => {
+      await this.load();
+      const data = await this.read(requests);
+      return readPositions(data, this.profile);
+    });
+    this.writeQueue = refresh.then(() => {}, () => {});
+    return refresh;
+  }
+
+  private async read(requests?: Record<PreferenceKey, number>): Promise<unknown> {
     try {
       const data = await this.storage.read();
+      this.loadErrors.clear();
       let reader = defaultDevicePreferences.reader;
       let sort = defaultDevicePreferences.sort;
       try {
@@ -120,23 +132,29 @@ export class PreferencesService {
       } catch {
         this.loadErrors.add('sort');
       }
+      if ((Object.keys(reader) as (keyof ReaderSettings)[]).every(key => reader[key] === this.state.reader[key])) {
+        reader = this.state.reader;
+      }
       this.confirmed = {
         theme: readTheme(data, this.profile),
         cardSize: readCardSize(data, this.profile),
         sort,
         reader,
       };
+      const pending = (key: PreferenceKey) => this.latestRequestIds[key] !== (requests?.[key] ?? 0);
       this.publish({
         ...this.state,
-        theme: this.latestRequestIds.theme ? this.state.theme : this.confirmed.theme,
-        cardSize: this.latestRequestIds.cardSize ? this.state.cardSize : this.confirmed.cardSize,
-        sort: this.latestRequestIds.sort ? this.state.sort : this.confirmed.sort,
-        reader: this.latestRequestIds.reader ? this.state.reader : this.confirmed.reader,
+        theme: pending('theme') ? this.state.theme : this.confirmed.theme,
+        cardSize: pending('cardSize') ? this.state.cardSize : this.confirmed.cardSize,
+        sort: pending('sort') ? this.state.sort : this.confirmed.sort,
+        reader: pending('reader') ? this.state.reader : this.confirmed.reader,
         loading: false,
         error: this.preferenceError(),
       });
-    } catch {
+      return data;
+    } catch (error) {
       this.publish({ ...this.state, loading: false, error: 'load' });
+      if (requests) throw error;
     }
   }
 

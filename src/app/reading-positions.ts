@@ -1,3 +1,4 @@
+import type { BookFile } from '../domain/library';
 import type { DeviceProfile, PreferencesData } from '../domain/preferences';
 import { MAX_CFI_LENGTH, type ReadingPosition } from '../domain/reader';
 import { isRecord, profileData, validatePreferences, withSettings } from './preferences';
@@ -22,6 +23,10 @@ function positions(data: unknown, profile: DeviceProfile): PreferencesData {
   if (value === undefined) return {};
   if (!isRecord(value)) throw new Error('invalid-reading-positions');
   return value;
+}
+
+export function progressFor(book: BookFile, position?: ReadingPosition): number | undefined {
+  if (position?.fileSize === book.size && position.fileMtime === book.mtime) return position.progress;
 }
 
 export function readPosition(data: unknown, profile: DeviceProfile, path: string): ReadingPosition | undefined {
@@ -64,8 +69,8 @@ export function withPosition(
   if (!path || !isReadingPosition(position)) throw new Error('invalid-reading-position');
   const entries = positions(data, profile);
   const previous = { ...positionForPath(entries, path) };
+  if (previous.fingerprint !== position.fingerprint || previous.cfi !== position.cfi) delete previous.progress;
   if (previous.fingerprint !== position.fingerprint) {
-    delete previous.progress;
     delete previous.fileSize;
     delete previous.fileMtime;
   }

@@ -13,6 +13,8 @@ import { PreferencesService } from '../app/preferences-service';
 import { createObsidianPreferencesStorage } from './preferences';
 import { ReaderService } from '../app/reader-service';
 import { ReaderEngine } from '../infrastructure/epub/reader-engine';
+import { affectsBook, type Book } from '../domain/library';
+import { BookReaderView, READER_TYPE } from './book-reader-view';
 
 const VIEW_TYPE = 'just-book-reader-library';
 
@@ -20,14 +22,13 @@ class GalleryView extends ItemView {
   private vue?: VueApp;
   private service?: LibraryService;
   private gallery?: InstanceType<typeof GalleryApp>;
-  private closing?: Promise<void>;
 
   constructor(
     leaf: WorkspaceLeaf,
     private readonly cache: PersistentLibraryCache,
     private readonly budget: LibraryWorkBudget,
     private readonly preferences: PreferencesService,
-    private readonly notifySaveError: () => void,
+    private readonly openBook: (book: Book) => void,
   ) {
     super(leaf);
   }
@@ -45,33 +46,31 @@ class GalleryView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    this.closing = undefined;
     this.contentEl.empty();
     this.contentEl.addClass('jbr-view-content');
     const vault = createObsidianVault(this.app);
     this.service = new LibraryService(vault, readEpubMetadata, this.cache, this.budget);
-    const reader = new ReaderService(vault, this.preferences.readingStore, ReaderEngine.open, this.budget);
-    this.vue = createApp(GalleryApp, { service: this.service, preferences: this.preferences, reader });
+    this.vue = createApp(GalleryApp, {
+      service: this.service,
+      preferences: this.preferences,
+      openBook: this.openBook,
+    });
     this.vue.use(createLocalization(moment.locale()));
     this.gallery = this.vue.mount(this.contentEl) as InstanceType<typeof GalleryApp>;
   }
 
-  onClose(): Promise<void> {
-    return this.closing ??= this.closeGallery();
+  refresh(): void {
+    void this.gallery?.refreshPreferences();
   }
 
-  private async closeGallery(): Promise<void> {
-    try {
-      if (await this.gallery?.flushReader() === false) this.notifySaveError();
-    } finally {
-      this.service?.destroy();
-      this.vue?.unmount();
-      this.vue = undefined;
-      this.service = undefined;
-      this.gallery = undefined;
-      this.contentEl.removeClass('jbr-view-content');
-      this.contentEl.empty();
-    }
+  async onClose(): Promise<void> {
+    this.service?.destroy();
+    this.vue?.unmount();
+    this.vue = undefined;
+    this.service = undefined;
+    this.gallery = undefined;
+    this.contentEl.removeClass('jbr-view-content');
+    this.contentEl.empty();
   }
 }
 
@@ -79,6 +78,9 @@ export default class JustBookReader extends Plugin {
   private cache?: PersistentLibraryCache;
   private budget = new LibraryWorkBudget();
   private galleryOpening?: Promise<void>;
+  private bookOpenings = new Map<string, Promise<void>>();
+  private activeReader?: BookReaderView;
+  private unloading = false;
   private localization?: Localization;
   private preferences?: PreferencesService;
 
@@ -89,10 +91,26 @@ export default class JustBookReader extends Plugin {
     const preferences = this.preferences = new PreferencesService(createObsidianPreferencesStorage(this.app.vault.adapter, directory),
       Platform.isMobile ? 'mobile' : 'desktop');
     await preferences.load();
+    if (this.unloading) return;
+    const reader = new ReaderService(
+      createObsidianVault(this.app), preferences.readingStore, ReaderEngine.open, this.budget,
+    );
     this.registerView(VIEW_TYPE, leaf => new GalleryView(
-      leaf, cache, this.budget, preferences,
-      () => new Notice(localization.global.t('reader.saveError')),
+      leaf, cache, this.budget, preferences, book => {
+        void this.openBook(book).catch(() => {
+          if (!this.unloading) new Notice(localization.global.t('reader.loadError'));
+        });
+      },
     ));
+    this.registerView(READER_TYPE, leaf => new BookReaderView(
+      leaf, reader, preferences, localization, () => this.returnToGallery(leaf),
+    ));
+    const { workspace, vault } = this.app;
+    this.registerEvent(workspace.on('active-leaf-change', () => this.activeViewChanged()));
+    workspace.onLayoutReady(() => this.activeViewChanged());
+    this.registerEvent(vault.on('modify', file => this.closeChangedBooks(file.path)));
+    this.registerEvent(vault.on('delete', file => this.closeChangedBooks(file.path)));
+    this.registerEvent(vault.on('rename', (file, oldPath) => this.closeChangedBooks(oldPath, file.path)));
     const open = () => {
       void this.openGallery().catch(error => {
         console.error('Just Book Reader: unable to open library', error);
@@ -108,6 +126,7 @@ export default class JustBookReader extends Plugin {
   }
 
   async openGallery(): Promise<void> {
+    if (this.unloading) return;
     if (this.galleryOpening) return this.galleryOpening;
     this.galleryOpening = this.activateGallery();
     try {
@@ -123,13 +142,87 @@ export default class JustBookReader extends Plugin {
       leaf = this.app.workspace.getLeaf('tab');
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
+    if (this.unloading) {
+      if (this.app.workspace.getLeavesOfType(VIEW_TYPE).includes(leaf)) leaf.detach();
+      return;
+    }
     await this.app.workspace.revealLeaf(leaf);
   }
 
+  openBook(book: Book): Promise<void> {
+    if (this.unloading) return Promise.resolve();
+    const pending = this.bookOpenings.get(book.path);
+    if (pending) return pending;
+    const opening = this.activateBook(book).finally(() => {
+      this.bookOpenings.delete(book.path);
+    });
+    this.bookOpenings.set(book.path, opening);
+    return opening;
+  }
+
+  private async activateBook(book: Book): Promise<void> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(READER_TYPE).find(item => item.getViewState().state?.path === book.path);
+    if (!leaf) {
+      leaf = workspace.getLeaf('tab');
+      try {
+        await leaf.setViewState({
+          type: READER_TYPE,
+          active: true,
+          state: { path: book.path, title: book.title, author: book.author ?? '' },
+        });
+      } catch (error) {
+        leaf.detach();
+        throw error;
+      }
+    }
+    if (!workspace.getLeavesOfType(READER_TYPE).includes(leaf)) return;
+    if (this.unloading) leaf.detach();
+    else await workspace.revealLeaf(leaf);
+  }
+
+  private async returnToGallery(leaf: WorkspaceLeaf, fileChanged = false): Promise<void> {
+    const path = leaf.getViewState().state?.path;
+    try {
+      await this.openGallery();
+    } catch {
+      if (!this.unloading && this.localization) new Notice(this.localization.global.t('errors.openLibrary'));
+      if (!fileChanged) return;
+    }
+    if (!this.unloading && this.app.workspace.getLeavesOfType(READER_TYPE).includes(leaf)
+      && leaf.getViewState().state?.path === path) leaf.detach();
+  }
+
+  private closeChangedBooks(...paths: string[]): void {
+    if (this.unloading) return;
+    const { workspace } = this.app;
+    for (const leaf of workspace.getLeavesOfType(READER_TYPE)) {
+      const path = leaf.getViewState().state?.path;
+      if (typeof path !== 'string' || !paths.some(item => affectsBook(path, item))) continue;
+      if (workspace.getActiveViewOfType(BookReaderView) === leaf.view) void this.returnToGallery(leaf, true);
+      else leaf.detach();
+    }
+  }
+
+  private activeViewChanged(): void {
+    if (this.unloading) return;
+    const { workspace } = this.app;
+    const reader = workspace.getActiveViewOfType(BookReaderView);
+    if (this.activeReader && this.activeReader !== reader) void this.activeReader.flush();
+    this.activeReader = reader ?? undefined;
+    workspace.containerEl.ownerDocument.body.classList.toggle('jbr-mobile-reader-active', Platform.isMobile && !!reader);
+    workspace.getActiveViewOfType(GalleryView)?.refresh();
+  }
+
   onunload(): void {
-    const closing = this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf =>
-      leaf.view instanceof GalleryView ? leaf.view.onClose() : Promise.resolve());
-    this.app.workspace.detachLeavesOfType(VIEW_TYPE);
+    this.unloading = true;
+    this.activeReader = undefined;
+    const { workspace } = this.app;
+    workspace.containerEl.ownerDocument.body.classList.remove('jbr-mobile-reader-active');
+    const closing = workspace.getLeavesOfType(READER_TYPE).map(leaf =>
+      leaf.view instanceof BookReaderView ? leaf.view.onClose() : Promise.resolve());
+    workspace.detachLeavesOfType(READER_TYPE);
+    workspace.detachLeavesOfType(VIEW_TYPE);
     void Promise.allSettled(closing).then(async () => {
       await Promise.allSettled([this.preferences?.flush(), this.cache?.flush()]);
       this.preferences?.dispose();

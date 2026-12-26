@@ -4,3 +4,9 @@
 .jbr-view-content {
   padding: 0 !important;
 }
+
+body.is-mobile.jbr-mobile-reader-active {
+  .mobile-navbar, .mobile-toolbar {
+    display: none !important;
+  }
+}

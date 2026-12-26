@@ -84,7 +84,7 @@ export class LibraryService {
         if (book.metadataStatus === 'error') this.records.set(path, { ...book, metadataStatus: this.indexed.has(path) ? 'ready' : 'idle', metadataError: undefined });
         this.enqueue(path);
       }
-      if (this.vault.canPruneCache !== false) await this.cache.retain(files);
+      await this.cache.retain(files);
     } catch {
       if (!this.destroyed && generation === this.scanGeneration) this.scanError = 'vault';
     } finally {

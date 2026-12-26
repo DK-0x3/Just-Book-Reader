@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { TocEntry } from '../domain/reader';
-import ChapterContentsRows, { type ContentsRow } from './ChapterContentsRows.vue';
+import { buildOutline, normalizeTitle, visibleContents } from './chapter-contents';
+import ChapterContentsRows from './ChapterContentsRows.vue';
 import Icon from './Icon.vue';
 
 const props = defineProps<{
@@ -22,55 +23,9 @@ const scrollPane = ref<HTMLElement>();
 const query = ref('');
 const expanded = ref(new Set<number>());
 
-function normalizeTitle(title: string): string {
-  return title.normalize('NFC').toLocaleLowerCase('ru').replaceAll('ё', 'е').trim();
-}
-
 const searchTerm = computed(() => normalizeTitle(query.value));
-const outline = computed(() => {
-  const roots: ContentsRow[] = [];
-  const parents: (number | undefined)[] = [];
-  const ancestors: ContentsRow[] = [];
-
-  props.entries.forEach((entry, index) => {
-    while (ancestors.length && (ancestors.at(-1)?.depth ?? 0) >= entry.depth) ancestors.pop();
-    const parent = ancestors.at(-1);
-    const row: ContentsRow = { ...entry, index, hasChildren: false, children: [] };
-    parents.push(parent?.index);
-    if (parent) {
-      parent.hasChildren = true;
-      parent.children.push(row);
-    } else {
-      roots.push(row);
-    }
-    ancestors.push(row);
-  });
-  return { roots, parents };
-});
-
-const visibleRows = computed(() => {
-  const term = searchTerm.value;
-  const matches = new Set<number>();
-  const included = new Set<number>();
-  if (term) {
-    props.entries.forEach((entry, index) => {
-      if (!normalizeTitle(entry.label).includes(term)) return;
-      matches.add(index);
-      for (let i: number | undefined = index; i !== undefined && !included.has(i); i = outline.value.parents[i]) {
-        included.add(i);
-      }
-    });
-  }
-
-  function filter(rows: readonly ContentsRow[]): ContentsRow[] {
-    return rows.flatMap(row => {
-      if (term && !included.has(row.index)) return [];
-      const showChildren = Boolean(term) || expanded.value.has(row.index);
-      return [{ ...row, matchesSearch: matches.has(row.index), children: showChildren ? filter(row.children) : [] }];
-    });
-  }
-  return filter(outline.value.roots);
-});
+const outline = computed(() => buildOutline(props.entries));
+const visibleRows = computed(() => visibleContents(outline.value, searchTerm.value, expanded.value));
 
 function toggle(index: number): void {
   if (expanded.value.has(index)) expanded.value.delete(index);
@@ -175,7 +130,7 @@ onMounted(() => {
         </button>
       </div>
     </div>
-    <div ref="scrollPane" :class="$style.scrollPane" data-testid="contents-scroll">
+    <div ref="scrollPane" :class="$style.scrollPane">
       <ChapterContentsRows
         v-if="visibleRows.length"
         :rows="visibleRows"

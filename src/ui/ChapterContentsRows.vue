@@ -1,16 +1,6 @@
-<script lang="ts">
-import type { TocEntry } from '../domain/reader';
-
-export interface ContentsRow extends TocEntry {
-  index: number;
-  hasChildren: boolean;
-  matchesSearch?: boolean;
-  children: ContentsRow[];
-}
-</script>
-
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
+import type { ContentsRow } from './chapter-contents';
 import Icon from './Icon.vue';
 
 withDefaults(defineProps<{

@@ -45,14 +45,6 @@
   "errors": {
     "openLibrary": "Just Book Reader: could not open the library."
   },
-  "development": {
-    "title": "Browser harness · Just Book Reader",
-    "language": "Language",
-    "chooseFiles": "Choose EPUB",
-    "clearFiles": "Clear files",
-    "closeView": "Close view",
-    "openView": "Open view"
-  },
   "appearance": {
     "theme": "Theme",
     "obsidian": "Obsidian",
@@ -94,12 +86,14 @@
     "retrySave": "Retry saving",
     "leaveWithoutSaving": "Leave without saving",
     "loadError": "Could not open this book or chapter.",
+    "missingFile": "Book file not found.",
     "encrypted": "Encrypted EPUB books are not supported.",
     "fixedLayout": "Fixed-layout EPUB books are not supported.",
     "retry": "Try again",
     "previousPage": "Previous page",
     "nextPage": "Next page",
     "progress": "Whole-book progress",
+    "chapterCount": "Chapter {current} of {total}",
     "bookPage": "Page {page} of {total} · {percent}%",
     "progressIndexing": "Calculating reading progress…",
     "progressUnavailable": "Reading progress is unavailable."

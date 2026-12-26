@@ -12,6 +12,13 @@
   --jbr-card-transform: translateY(-2px);
   --jbr-duration: 140ms;
   color-scheme: inherit;
+  background: var(--jbr-background);
+  color: var(--jbr-text);
+  font: 14px/1.5 var(--font-interface, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+
+  &, *, *::before, *::after {
+    box-sizing: border-box;
+  }
 
   &[data-theme='dark'] {
     --jbr-background: #191c24;

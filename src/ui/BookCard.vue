@@ -14,7 +14,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   visibility: [path: string, visible: boolean];
-  read: [path: string, trigger: HTMLButtonElement];
+  read: [];
   details: [path: string, trigger: HTMLButtonElement];
   actions: [path: string, trigger: HTMLButtonElement];
   retry: [path: string];
@@ -53,9 +53,9 @@ function retry(): void {
   readButton.value?.focus();
 }
 
-function readBook(event: MouseEvent): void {
+function readBook(): void {
   hideTooltip();
-  emit('read', props.book.path, event.currentTarget as HTMLButtonElement);
+  emit('read');
 }
 
 function openBookDialog(event: MouseEvent): void {
@@ -87,8 +87,6 @@ onUnmounted(() => {
   <article
     ref="card"
     :class="[$style.jbrBook, { [$style.tooltipActive]: tooltipOpen }]"
-    data-testid="book-card"
-    :data-book-path="book.path"
     :aria-busy="book.metadataStatus === 'loading'"
     @pointerenter="pointerEnter"
     @pointerleave="pointerLeave"
@@ -116,7 +114,6 @@ onUnmounted(() => {
     <div :class="$style.coverStage" aria-hidden="true">
       <div
         :class="[$style.cover, { [$style.coverFallback]: !book.coverUrl || imageFailed }]"
-        data-testid="book-cover"
       >
         <img
           v-if="book.coverUrl && !imageFailed"
@@ -148,17 +145,16 @@ onUnmounted(() => {
     </button>
     <div :class="$style.info">
       <h2 ref="title" :class="$style.title">{{ book.title }}</h2>
-      <p :class="$style.author" data-testid="book-author">
+      <p :class="$style.author">
         {{ book.author || t('library.unknownAuthor') }}
       </p>
       <div :class="$style.meta">
-        <span data-testid="book-format">EPUB</span>
+        <span>EPUB</span>
         <span v-if="progress !== undefined" aria-hidden="true">{{ progressText }}</span>
         <span
           v-else
           role="img"
           :aria-label="t('library.progressUnavailable')"
-          data-testid="book-progress-placeholder"
         >—</span>
       </div>
       <div

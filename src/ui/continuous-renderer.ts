@@ -144,8 +144,8 @@ export class ContinuousRenderer implements ReaderViewport {
 
   private updateTail(): void {
     const last = [...this.slots.values()].filter(slot => slot.ready).sort((a, b) => b.index - a.index)[0];
-    this.scrollport.style.paddingBottom = last
-      ? `${Math.max(0, this.scrollport.clientHeight - last.frame.offsetHeight)}px` : '';
+    if (last) this.scrollport.style.setProperty('--jbr-last-chapter-height', `${last.frame.offsetHeight}px`);
+    else this.scrollport.style.removeProperty('--jbr-last-chapter-height');
   }
 
   private moveTo(slot: ChapterSlot, target: ReaderTarget, cfi?: string): void {
@@ -174,7 +174,7 @@ export class ContinuousRenderer implements ReaderViewport {
     if (!view || this.scrollFrame !== undefined || this.restoring || this.disposed) return;
     this.scrollFrame = view.requestAnimationFrame(() => {
       this.scrollFrame = undefined;
-      if (this.restoring || this.disposed) return;
+      if (this.restoring || this.disposed || !this.scrollport.clientWidth) return;
       const visible = this.visibleSlot();
       this.clearPositionTimer();
       if (visible !== this.active) {
@@ -228,6 +228,7 @@ export class ContinuousRenderer implements ReaderViewport {
   private reflow(): void {
     if (this.disposed || this.restoring) return;
     const width = this.scrollport.clientWidth;
+    if (!width) return;
     if (width !== this.width) {
       this.width = width;
       for (const slot of this.slots.values()) slot.renderer.measureHeight();
@@ -239,9 +240,8 @@ export class ContinuousRenderer implements ReaderViewport {
           this.moveTo(this.active, { index: this.active.index, fragment: '' });
         }
       }
-    } else {
-      this.updateTail();
     }
+    if (this.active) this.report();
   }
 
   private remove(slot: ChapterSlot): void {
@@ -256,7 +256,7 @@ export class ContinuousRenderer implements ReaderViewport {
     this.active = undefined;
     this.lastCfi = undefined;
     this.restoredPosition = undefined;
-    this.scrollport.style.paddingBottom = '';
+    this.scrollport.style.removeProperty('--jbr-last-chapter-height');
     this.scrollport.scrollTop = 0;
   }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { PreferencesService } from '../src/app/preferences-service';
-import { readPosition, readPositions, withPosition } from '../src/app/reading-positions';
-import { bookFingerprint, ReaderService } from '../src/app/reader-service';
+import { progressFor, readPosition, readPositions, withPosition } from '../src/app/reading-positions';
+import { bookFingerprint, ReaderService, ReadingSession } from '../src/app/reader-service';
 import type { PreferencesStorage } from '../src/domain/preferences';
 import type { ReaderBook, ReaderSource, ReadingStore } from '../src/domain/reader';
 import { MAX_EPUB_BYTES } from '../src/domain/epub-limits';
@@ -142,6 +142,79 @@ describe('reading positions in device profiles', () => {
     expect(await service.readingStore.load('second')).toEqual(position);
     service.dispose();
     await expect(service.readingStore.save('third', position)).rejects.toThrow('preferences-closed');
+  });
+});
+
+describe('reading snapshots', () => {
+  it('shows card progress only for the matching file version, including zero and completion', () => {
+    const saved = { ...position, progress: 60, fileSize: file.size, fileMtime: file.mtime };
+    expect(progressFor(file, saved)).toBe(60);
+    expect(progressFor(file, { ...saved, progress: 0 })).toBe(0);
+    expect(progressFor(file, { ...saved, progress: 100 })).toBe(100);
+    expect(progressFor({ ...file, size: file.size + 1 }, saved)).toBeUndefined();
+    expect(progressFor({ ...file, mtime: file.mtime + 1 }, saved)).toBeUndefined();
+    expect(progressFor(file, { ...position, progress: 60 })).toBeUndefined();
+    expect(progressFor(file)).toBeUndefined();
+  });
+
+  it('keeps a known percentage only while the saved CFI still matches during indexing', () => {
+    const saved = { ...position, progress: 35, fileSize: file.size, fileMtime: file.mtime };
+    const original = withPosition(undefined, 'desktop', file.path, saved);
+    const same = withPosition(original, 'desktop', file.path, position);
+    expect(readPosition(same, 'desktop', file.path)).toEqual(saved);
+    const moved = { ...position, cfi: 'epubcfi(/6/4!/4/2/1:10)' };
+    const changed = withPosition(same, 'desktop', file.path, moved);
+    expect(readPosition(changed, 'desktop', file.path)).toEqual({
+      ...moved, fileSize: file.size, fileMtime: file.mtime,
+    });
+  });
+
+  it('coalesces matching writes and commits changes to progress in order at the same CFI', async () => {
+    const memory = storage();
+    const preferences = new PreferencesService(memory.adapter, 'desktop');
+    const session = new ReadingSession(book(), position.fingerprint, undefined, false, file, preferences.readingStore);
+    const commits: (number | undefined)[] = [];
+    preferences.subscribeReadingPositions((_, value) => commits.push(value.progress));
+    const update = memory.adapter.update;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    memory.adapter.update = vi.fn(async change => {
+      await gate;
+      await update(change);
+    });
+    const first = session.save(position.cfi);
+    const indexed = session.save(position.cfi, 0);
+    const duplicate = session.save(position.cfi, 0);
+    const last = session.save(position.cfi, 100);
+    session.destroy();
+    await Promise.resolve();
+    expect(memory.adapter.update).toHaveBeenCalledOnce();
+    expect(commits).toEqual([]);
+    release();
+    await Promise.all([first, indexed, duplicate, last]);
+    expect(commits).toEqual([undefined, 0, 100]);
+    expect(await preferences.readingStore.load(file.path)).toEqual({
+      ...position, progress: 100, fileSize: file.size, fileMtime: file.mtime,
+    });
+  });
+
+  it('retries failed snapshots and saves an earlier percentage after moving back', async () => {
+    const memory = storage();
+    const preferences = new PreferencesService(memory.adapter, 'desktop');
+    const session = new ReadingSession(book(), position.fingerprint, undefined, false, file, preferences.readingStore);
+    await session.save(position.cfi, 42);
+    await session.save(position.cfi, 42);
+    expect(memory.adapter.update).toHaveBeenCalledOnce();
+    vi.mocked(memory.adapter.update).mockRejectedValueOnce(new Error('disk-full'));
+    await expect(session.save(position.cfi, 100)).rejects.toThrow('disk-full');
+    expect(readPosition(memory.read(), 'desktop', file.path)?.progress).toBe(42);
+    await session.save(position.cfi, 100);
+    expect(readPosition(memory.read(), 'desktop', file.path)?.progress).toBe(100);
+    await session.save(position.cfi, 42);
+    expect(readPosition(memory.read(), 'desktop', file.path)?.progress).toBe(42);
+    expect(memory.adapter.update).toHaveBeenCalledTimes(4);
   });
 });
 

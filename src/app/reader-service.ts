@@ -18,7 +18,20 @@ export async function bookFingerprint(data: ArrayBuffer, file: BookFile): Promis
   }
 }
 
+function samePosition(a: ReadingPosition, b: ReadingPosition): boolean {
+  return a.fingerprint === b.fingerprint
+    && a.cfi === b.cfi
+    && a.progress === b.progress
+    && a.fileSize === b.fileSize
+    && a.fileMtime === b.fileMtime;
+}
+
 export class ReadingSession {
+  private lastWrite?: {
+    position: ReadingPosition;
+    promise: Promise<void>;
+  };
+
   constructor(
     readonly book: ReaderBook,
     readonly fingerprint: string,
@@ -29,14 +42,23 @@ export class ReadingSession {
   ) {}
 
   save(cfi: string, progress?: number): Promise<void> {
-    this.book.indexFromCfi(cfi);
-    return this.store.save(this.file.path, {
+    const position: ReadingPosition = {
       fingerprint: this.fingerprint,
       cfi,
       fileSize: this.file.size,
       fileMtime: this.file.mtime,
       ...(progress === undefined ? {} : { progress }),
+    };
+    if (this.lastWrite && samePosition(this.lastWrite.position, position)) return this.lastWrite.promise;
+
+    // Validate before teardown, then let the shared preferences queue finish the write.
+    this.book.indexFromCfi(cfi);
+    const promise = this.store.save(this.file.path, position).catch(error => {
+      if (this.lastWrite?.promise === promise) this.lastWrite = undefined;
+      throw error;
     });
+    this.lastWrite = { position, promise };
+    return promise;
   }
 
   destroy(): void {

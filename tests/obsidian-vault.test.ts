@@ -1,12 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
-import { TFile, type App } from 'obsidian';
+import type { App } from 'obsidian';
 import { createObsidianVault } from '../src/obsidian/vault';
 
+function fixture(path = 'Books/book.epub') {
+  return { path, basename: 'book', stat: { size: 4, mtime: 1 } };
+}
+
 describe('Obsidian binary adapter', () => {
+  it('lists only EPUB files, including uppercase extensions, without reading bytes', async () => {
+    const readBinary = vi.fn();
+    const getFiles = () => ['Books/book.EPUB', 'note.md', 'book.epub.zip'].map(fixture);
+    const vault = createObsidianVault({ vault: { getFiles, readBinary } } as unknown as App);
+    expect(await vault.list()).toEqual([{ path: 'Books/book.EPUB', name: 'book', size: 4, mtime: 1 }]);
+    expect(readBinary).not.toHaveBeenCalled();
+  });
+
   it('reads the current TFile and rejects changed, missing and cancelled reads', async () => {
-    const file = new TFile();
+    const file = fixture();
     const data = new ArrayBuffer(4);
-    const getAbstractFileByPath = vi.fn((): TFile | null => file);
+    const getAbstractFileByPath = vi.fn((): ReturnType<typeof fixture> | null => file);
     const readBinary = vi.fn(async () => data);
     const vault = createObsidianVault({ vault: { getAbstractFileByPath, readBinary } } as unknown as App);
     const book = { path: file.path, name: file.basename, size: 4, mtime: 1 };
@@ -24,7 +36,7 @@ describe('Obsidian binary adapter', () => {
   });
 
   it('does not return binary data that arrives after cancellation', async () => {
-    const file = new TFile();
+    const file = fixture();
     let finish!: (data: ArrayBuffer) => void;
     const pending = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
     const vault = createObsidianVault({ vault: {
@@ -38,7 +50,7 @@ describe('Obsidian binary adapter', () => {
   });
 
   it('rejects bytes if the file changes while native IO is in progress', async () => {
-    const file = new TFile();
+    const file = fixture();
     const vault = createObsidianVault({ vault: {
       getAbstractFileByPath: () => file,
       readBinary: async () => { file.stat.mtime = 2; return new ArrayBuffer(4); },

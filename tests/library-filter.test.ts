@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterBooks, type Book } from '../src/domain/library';
+import { affectsBook, filterBooks, type Book } from '../src/domain/library';
 
 function book(path: string, title: string, author?: string): Book {
   return Object.freeze({ path, name: path, title, author, size: 1, mtime: 1, metadataStatus: 'ready' });
@@ -40,5 +40,17 @@ describe('library search and sorting', () => {
       expect(filterBooks(tied, '', sort).map(b => b.path)).toEqual(['Books/a.epub', 'Books/b.epub']);
       expect(filterBooks([...tied].reverse(), '', sort).map(b => b.path)).toEqual(['Books/a.epub', 'Books/b.epub']);
     }
+  });
+});
+
+describe('book paths affected by vault changes', () => {
+  it('matches a book or its parent folders without closing similarly named books', () => {
+    const path = 'Books/Series/Atlas.epub';
+    expect(affectsBook(path, path)).toBe(true);
+    expect(affectsBook(path, 'Books')).toBe(true);
+    expect(affectsBook(path, 'Books/Series')).toBe(true);
+    expect(affectsBook(path, 'Books/Series/Other.epub')).toBe(false);
+    expect(affectsBook(path, 'Books/Serie')).toBe(false);
+    expect(affectsBook(path, 'Book')).toBe(false);
   });
 });

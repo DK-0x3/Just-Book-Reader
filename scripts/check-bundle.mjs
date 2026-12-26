@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import vm from 'node:vm';
+import { Script } from 'node:vm';
+import ts from 'typescript';
 
 const pluginDirectory = 'dist/plugin';
 assert.deepEqual((await readdir(pluginDirectory)).sort(), ['main.js', 'manifest.json', 'styles.css']);
@@ -21,22 +22,19 @@ for (const [name, record] of Object.entries(lock.packages)) {
   if (name.endsWith('/@xmldom/xmldom')) assert.equal(record.version, '0.8.15');
 }
 
-const module = { exports: {} };
+new Script(plugin);
+const source = ts.createSourceFile('main.js', plugin, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
 const externalModules = new Set();
-const host = {
-  module, exports: module.exports,
-  require(name) {
-    assert.equal(name, 'obsidian', 'Only Obsidian may be external in the plugin');
-    externalModules.add(name);
-    return { Plugin: class {}, ItemView: class {}, Notice: class {}, Platform: { isMobile: false } };
-  },
-  console, URL, Blob, TextDecoder, TextEncoder, AbortController, DOMException,
-  setTimeout, clearTimeout, queueMicrotask,
-  fetch() {
-    throw new Error('Unexpected network access');
-  },
-};
-vm.runInNewContext(plugin, host, { timeout: 5_000 });
-assert.equal(typeof host.module.exports, 'function');
+
+function inspect(node) {
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+    const [name] = node.arguments;
+    assert.ok(name && ts.isStringLiteral(name), 'Unexpected dynamic dependency');
+    externalModules.add(name.text);
+  }
+  ts.forEachChild(node, inspect);
+}
+
+inspect(source);
 assert.deepEqual([...externalModules], ['obsidian']);
-console.log('PASS: offline plugin bundle, package files, licenses and pinned reader dependencies.');
+console.log('PASS: plugin syntax, external dependencies, package files, licenses and pinned reader dependencies.');

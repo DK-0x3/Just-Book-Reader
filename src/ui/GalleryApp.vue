@@ -1,35 +1,31 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowReactive, shallowRef, watch } from 'vue';
+import { progressFor } from '../app/reading-positions';
 import type { LibraryService } from '../app/library-service';
 import type { PreferencesService } from '../app/preferences-service';
-import type { ReaderService } from '../app/reader-service';
 import { filterBooks, type Book, type LibrarySnapshot } from '../domain/library';
 import type { ReadingPosition } from '../domain/reader';
 import BookActions from './BookActions.vue';
 import BookCard from './BookCard.vue';
 import BookDetails from './BookDetails.vue';
-import ReaderView from './ReaderView.vue';
 import SettingsModal from './SettingsModal.vue';
 import SelectMenu from './SelectMenu.vue';
 import Icon from './Icon.vue';
-import {
-  galleryCardSizes,
-  galleryThemes,
-  isGalleryCardSize,
-  isGallerySort,
-  isGalleryTheme,
-} from '../domain/preferences';
-import { typographyLimits, type ReaderSettings, type TypographySetting } from '../domain/reader-settings';
+import { galleryCardSizes, galleryThemes, isGallerySort } from '../domain/preferences';
+import { useSettings } from './use-settings';
 
 const props = defineProps<{
   service: LibraryService;
   preferences: PreferencesService;
-  reader: ReaderService;
+  openBook: (book: Book) => void;
 }>();
 const service = props.service;
 const preferences = props.preferences;
-const appearance = shallowRef(preferences.snapshot());
+const {
+  appearance, settingsOpen, openSettings, closeSettings,
+  changeTheme, changeCardSize, changeReaderSettings, stepReaderSetting,
+} = useSettings(preferences);
 const { t } = useI18n({ useScope: 'global' });
 const snapshot = shallowRef<LibrarySnapshot>({ books: [], scanning: true });
 const query = ref('');
@@ -48,10 +44,6 @@ const sortOptions = computed(() => [
 ]);
 const searchInput = ref<HTMLInputElement>();
 const bookDialog = shallowRef<{ kind: 'details' | 'actions'; path: string }>();
-const readingBook = shallowRef<Book>();
-const readerView = ref<InstanceType<typeof ReaderView>>();
-const settingsOpen = ref(false);
-let settingsTrigger: HTMLButtonElement | undefined;
 const orderedPaths = ref<string[]>([]);
 const books = computed(() => {
   const byPath = new Map(snapshot.value.books.map(book => [book.path, book]));
@@ -72,48 +64,25 @@ const indexingActive = computed(() => indexing.value
   && indexing.value.completed + indexing.value.failed < indexing.value.total);
 const searchIncomplete = computed(() => indexing.value && indexing.value.completed < indexing.value.total);
 let bookDialogTrigger: HTMLButtonElement | undefined;
-let readerTrigger: HTMLButtonElement | undefined;
 let stopLibrary: (() => void) | undefined;
-let stopPreferences: (() => void) | undefined;
 let stopReadingPositions: (() => void) | undefined;
 let mounted = false;
+let positionsRequest = 0;
 
-async function loadReadingPositions(): Promise<void> {
+async function loadReadingPositions(refreshPreferences = false): Promise<void> {
+  const request = ++positionsRequest;
   try {
-    const stored = await preferences.readingStore.loadAll();
-    if (!mounted) return;
+    const stored = await (refreshPreferences ? preferences.refresh() : preferences.readingStore.loadAll());
+    if (!mounted || request !== positionsRequest) return;
+    if (refreshPreferences) readingPositions.clear();
     // Keep saves that completed while the initial read was in flight.
     for (const [path, position] of stored) {
       if (!readingPositions.has(path)) readingPositions.set(path, position);
     }
     positionsLoadFailed.value = false;
   } catch {
-    if (mounted) positionsLoadFailed.value = true;
+    if (mounted && request === positionsRequest) positionsLoadFailed.value = true;
   }
-}
-
-function progressFor(book: Book): number | undefined {
-  const position = readingPositions.get(book.path);
-  if (position?.fileSize === book.size && position.fileMtime === book.mtime) return position.progress;
-}
-
-function changeTheme(value: string): void {
-  if (isGalleryTheme(value)) void preferences.setTheme(value);
-}
-
-function changeCardSize(value: string): void {
-  if (isGalleryCardSize(value)) void preferences.setCardSize(value);
-}
-
-function changeReaderSettings(patch: Partial<ReaderSettings>): void {
-  void preferences.setReaderSettings({ ...preferences.snapshot().reader, ...patch });
-}
-
-function stepReaderSetting(key: TypographySetting, direction: -1 | 1): void {
-  const { min, max, step } = typographyLimits[key];
-  const current = preferences.snapshot().reader[key];
-  const next = Number((current + direction * step).toFixed(2));
-  changeReaderSettings({ [key]: Math.min(max, Math.max(min, next)) });
 }
 
 function changeSort(value: string): void {
@@ -173,44 +142,11 @@ function closeBookDialog(): void {
   });
 }
 
-function openReader(path: string, trigger: HTMLButtonElement): void {
-  const book = snapshot.value.books.find(book => book.path === path);
-  if (!book) return;
-  readerTrigger = trigger;
-  readingBook.value = book;
-}
-
-function closeReader(): void {
-  readingBook.value = undefined;
-  void nextTick(() => {
-    if (readerTrigger?.isConnected) readerTrigger.focus();
-    else searchInput.value?.focus();
-    readerTrigger = undefined;
-  });
-}
-
-function flushReader(): Promise<boolean> {
-  return readerView.value?.flush() ?? Promise.resolve(true);
-}
-
-function openSettings(trigger: HTMLButtonElement): void {
-  settingsTrigger = trigger;
-  settingsOpen.value = true;
-}
-
 function gallerySettings(event: MouseEvent): void {
   openSettings(event.currentTarget as HTMLButtonElement);
 }
 
-function closeSettings(): void {
-  settingsOpen.value = false;
-  void nextTick(() => {
-    settingsTrigger?.focus({ preventScroll: true });
-    settingsTrigger = undefined;
-  });
-}
-
-defineExpose({ flushReader });
+defineExpose({ refreshPreferences: () => loadReadingPositions(true) });
 
 watch(selectedBook, book => {
   if (bookDialog.value && !book) closeBookDialog();
@@ -218,9 +154,6 @@ watch(selectedBook, book => {
 
 onMounted(() => {
   mounted = true;
-  stopPreferences = preferences.subscribe(value => {
-    appearance.value = value;
-  });
   stopLibrary = service.subscribe(value => {
     snapshot.value = value;
     reconcileOrder(value.books);
@@ -235,7 +168,6 @@ onMounted(() => {
 onUnmounted(() => {
   mounted = false;
   stopLibrary?.();
-  stopPreferences?.();
   stopReadingPositions?.();
 });
 </script>
@@ -243,15 +175,12 @@ onUnmounted(() => {
 <template>
   <section
     class="jbr-gallery"
-    :class="[$style.jbrGallery, { [$style.reading]: readingBook }]"
+    :class="$style.jbrGallery"
     :data-theme="appearance.theme"
-    :data-device="preferences.profile"
     :data-card-size="appearance.cardSize"
-    :data-reading="Boolean(readingBook)"
     :aria-busy="snapshot.scanning"
-    data-testid="library"
   >
-    <div v-show="!readingBook" :class="$style.page">
+    <div :class="$style.page">
       <header :class="$style.heading">
         <div>
           <p :class="$style.eyebrow">Just Book Reader</p>
@@ -359,7 +288,6 @@ onUnmounted(() => {
         v-if="indexingActive"
         :class="$style.status"
         role="status"
-        data-testid="index-progress"
       >
         {{ t('library.indexing', { done: (indexing?.completed ?? 0) + (indexing?.failed ?? 0), total: indexing?.total ?? 0 }) }}
         {{ t('library.searchIncomplete') }}
@@ -393,9 +321,9 @@ onUnmounted(() => {
           <BookCard
             :book="book"
             :mobile="preferences.profile === 'mobile'"
-            :progress="progressFor(book)"
+            :progress="progressFor(book, readingPositions.get(book.path))"
             @visibility="setBookVisibility"
-            @read="openReader"
+            @read="openBook(book)"
             @details="(path, trigger) => openBookDialog('details', path, trigger)"
             @actions="(path, trigger) => openBookDialog('actions', path, trigger)"
             @retry="retryMetadata"
@@ -403,20 +331,6 @@ onUnmounted(() => {
         </li>
       </ul>
     </div>
-    <ReaderView
-      v-if="readingBook"
-      ref="readerView"
-      :key="`${readingBook.path}:${readingBook.size}:${readingBook.mtime}`"
-      :file="readingBook"
-      :title="readingBook.title"
-      :theme="appearance.theme"
-      :settings="appearance.reader"
-      :settings-visible="settingsOpen"
-      :mobile="preferences.profile === 'mobile'"
-      :service="reader"
-      @close="closeReader"
-      @settings="openSettings"
-    />
     <BookActions
       v-if="selectedBook && bookDialog?.kind === 'actions'"
       :title="selectedBook.title"
@@ -446,9 +360,6 @@ onUnmounted(() => {
 @use './controls';
 
 .jbrGallery {
-  background: var(--jbr-background);
-  color: var(--jbr-text);
-  font: 14px/1.5 var(--font-interface, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
   min-height: 100%;
   container: jbr-gallery / inline-size;
   --jbr-card-width: 180px;
@@ -468,10 +379,6 @@ onUnmounted(() => {
   &[data-card-size='huge'] {
     --jbr-card-width: 340px;
   }
-
-  &, *, *::before, *::after {
-    box-sizing: border-box;
-  }
 }
 
 .page {
@@ -482,11 +389,6 @@ onUnmounted(() => {
   @media (max-width: 600px) {
     padding: 28px 20px;
   }
-}
-
-.reading {
-  height: 100%;
-  min-height: 320px;
 }
 
 .heading {

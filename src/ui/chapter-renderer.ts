@@ -158,6 +158,7 @@ export class ChapterRenderer implements ReaderViewport {
       await abortable(document.fonts.ready, signal);
       await abortable(Promise.all(Array.from(document.images, image => image.decode().catch(() => {}))), signal);
       await abortable(nextFrame(this.window).then(() => nextFrame(this.window)), signal);
+      if (!this.frame.clientWidth) await this.waitForLayout(signal);
       let restored = true;
       if (this.embedded) {
         this.measureHeight();
@@ -182,6 +183,20 @@ export class ChapterRenderer implements ReaderViewport {
       return restored;
     } finally {
       if (this.renderController === controller && !this.disposed) this.layingOut = false;
+    }
+  }
+
+  private async waitForLayout(signal: AbortSignal): Promise<void> {
+    let observer: ResizeObserver | undefined;
+    try {
+      await abortable(new Promise<void>(resolve => {
+        observer = new ResizeObserver(() => {
+          if (this.frame.clientWidth) resolve();
+        });
+        observer.observe(this.frame);
+      }), signal);
+    } finally {
+      observer?.disconnect();
     }
   }
 
@@ -346,6 +361,7 @@ export class ChapterRenderer implements ReaderViewport {
   }
 
   private reportPosition(): void {
+    if (!this.frame.clientWidth) return;
     const cfi = this.capture();
     if (cfi) this.events.position(cfi, this.chapterIndex);
     if (this.settings.navigation === 'pages') {
@@ -414,7 +430,7 @@ export class ChapterRenderer implements ReaderViewport {
     if (this.resizeFrame !== undefined) this.window.cancelAnimationFrame(this.resizeFrame);
     this.resizeFrame = this.window.requestAnimationFrame(() => {
       this.resizeFrame = undefined;
-      if (!this.lastCfi || this.layingOut) return;
+      if (!this.lastCfi || this.layingOut || !this.frame.clientWidth) return;
       try {
         this.restore(this.lastCfi);
       } catch {
