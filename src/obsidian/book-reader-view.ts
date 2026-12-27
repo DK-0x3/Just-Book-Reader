@@ -32,6 +32,7 @@ export class BookReaderView extends ItemView {
     private readonly preferences: PreferencesService,
     private readonly localization: Localization,
     private readonly back: () => void,
+    private readonly syncReader: () => void,
   ) {
     super(leaf);
   }
@@ -50,6 +51,14 @@ export class BookReaderView extends ItemView {
 
   getState(): Record<string, unknown> {
     return { ...this.state };
+  }
+
+  get ready(): boolean {
+    return !!this.page;
+  }
+
+  setActive(active: boolean): void {
+    this.page?.setActive(active);
   }
 
   async setState(state: unknown, result: ViewStateResult): Promise<void> {
@@ -73,11 +82,13 @@ export class BookReaderView extends ItemView {
           book: { ...describeBook(file), title: this.state.title },
           service: this.service,
           preferences: this.preferences,
+          hostBody: this.contentEl.ownerDocument.body,
           onClose: this.back,
         });
         this.vue.config.idPrefix = `jbr-reader-${++viewId}`;
         this.vue.use(createLocalization(moment.locale()));
         this.page = this.vue.mount(this.contentEl) as InstanceType<typeof ReaderPage>;
+        this.syncReader();
       } else {
         this.contentEl.setText(this.localization.global.t('reader.missingFile'));
       }
@@ -90,12 +101,18 @@ export class BookReaderView extends ItemView {
   }
 
   private clear(): Promise<void> {
-    return this.clearing ??= this.flush(true).then(saved => {
+    if (this.clearing) return this.clearing;
+    const saving = this.flush(true);
+    if (this.page) {
+      this.page.setActive(false);
+      this.page = undefined;
+      this.syncReader();
+    }
+    return this.clearing = saving.then(saved => {
       if (!saved) new Notice(this.localization.global.t('reader.saveError'));
     }).finally(() => {
       this.vue?.unmount();
       this.vue = undefined;
-      this.page = undefined;
       this.contentEl.removeClass('jbr-view-content');
       this.contentEl.empty();
       this.clearing = undefined;

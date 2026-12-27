@@ -5,6 +5,7 @@ import type { TocEntry } from '../domain/reader';
 import { buildOutline, normalizeTitle, visibleContents } from './chapter-contents';
 import ChapterContentsRows from './ChapterContentsRows.vue';
 import Icon from './Icon.vue';
+import IconButton from './IconButton.vue';
 
 const props = defineProps<{
   entries: readonly TocEntry[];
@@ -88,24 +89,17 @@ onMounted(() => {
       <header :class="$style.heading">
         <h2>{{ t('reader.contents') }}</h2>
         <div :class="$style.actions">
-          <button
+          <IconButton
             v-if="activeIndex !== undefined"
-            :class="$style.iconButton"
-            type="button"
-            :aria-label="t('reader.locateSection')"
-            :title="t('reader.locateSection')"
+            icon="locate"
+            :label="t('reader.locateSection')"
             @click="locateCurrentSection"
-          >
-            <Icon name="locate" />
-          </button>
-          <button
-            :class="$style.iconButton"
-            type="button"
-            :aria-label="t('reader.closeContents')"
+          />
+          <IconButton
+            icon="close"
+            :label="t('reader.closeContents')"
             @click="emit('close')"
-          >
-            <Icon name="close" />
-          </button>
+          />
         </div>
       </header>
       <div :class="$style.searchField">
@@ -119,15 +113,13 @@ onMounted(() => {
             :aria-label="t('reader.searchContents')"
           />
         </label>
-        <button
+        <IconButton
           v-if="query"
-          :class="[$style.iconButton, $style.clearButton]"
-          type="button"
-          :aria-label="t('library.clearSearch')"
+          :class="$style.clearButton"
+          icon="close"
+          :label="t('library.clearSearch')"
           @click="clearSearch"
-        >
-          <Icon name="close" />
-        </button>
+        />
       </div>
     </div>
     <div ref="scrollPane" :class="$style.scrollPane">
@@ -193,28 +185,11 @@ onMounted(() => {
 
 .actions {
   display: flex;
-  gap: 2px;
-}
-
-.panel button.iconButton {
-  @include controls.control;
-  flex: none;
-  width: 36px;
-  height: auto;
-  min-height: 36px;
-  padding: 0;
-  border-color: transparent;
-  border-radius: var(--contents-item-radius);
-  color: var(--jbr-muted);
-  background: transparent;
-
-  &:hover:not(:disabled) {
-    border-color: transparent;
-    color: var(--jbr-text);
-  }
+  gap: 6px;
 }
 
 .searchField {
+  @include controls.field;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -225,10 +200,6 @@ onMounted(() => {
   border-radius: var(--contents-item-radius);
   color: var(--jbr-muted);
   background: var(--jbr-background);
-
-  &:focus-within {
-    border-color: var(--jbr-focus);
-  }
 }
 
 .searchLabel {
@@ -240,37 +211,16 @@ onMounted(() => {
   cursor: text;
 
   > input[type='search'] {
-    appearance: none;
-    flex: 1;
+    @include controls.searchInput;
     width: 0;
-    min-width: 0;
     height: auto;
-    margin: 0;
     padding: 9px 0;
-    border: 0;
-    border-radius: 0;
-    outline: none;
-    box-shadow: none;
-    color: var(--jbr-text);
-    background: transparent;
-    font: inherit;
-
-    &:is(:focus, :focus-visible, :active) {
-      box-shadow: none;
-    }
-
-    &::placeholder {
-      color: var(--jbr-muted);
-      opacity: 1;
-    }
-
-    &::-webkit-search-cancel-button {
-      appearance: none;
-    }
   }
 }
 
-.panel button.clearButton {
+.searchField button.clearButton {
+  border-color: transparent;
+  background: transparent;
   width: 32px;
   min-height: 32px;
 }

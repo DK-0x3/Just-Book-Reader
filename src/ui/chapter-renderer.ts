@@ -1,6 +1,7 @@
 import { READER_LINK_ATTRIBUTE, type ReaderBook, type ReaderTarget } from '../domain/reader';
 import type { ReaderSettings } from '../domain/reader-settings';
 import documentStyles from './reader-document.scss?inline';
+import { bindReaderTaps } from './reader-tap';
 
 const POSITION_CAPTURE_DELAY_MS = 150;
 const POSITION_TOP_INSET_PX = 16;
@@ -12,6 +13,7 @@ export interface RendererEvents {
   activeSection(index: number | undefined): void;
   keydown(event: KeyboardEvent): void;
   pointerMove(event: PointerEvent): void;
+  tap?(x: number, y: number): void;
   page?(page: number, count: number): void;
 }
 
@@ -151,6 +153,7 @@ export class ChapterRenderer implements ReaderViewport {
       this.restoredPosition = undefined;
       this.indexSectionAnchors(document);
       document.documentElement.dataset.jbrFlow = this.embedded ? 'embedded' : this.settings.navigation;
+      if (this.events.tap) document.documentElement.dataset.jbrMobile = '';
       const style = document.createElement('style');
       style.textContent = documentStyles;
       document.head.append(style);
@@ -228,6 +231,11 @@ export class ChapterRenderer implements ReaderViewport {
     const blockScroll = (event: Event) => event.preventDefault();
     const pointerMove = (event: PointerEvent) => this.events.pointerMove(event);
     const paged = this.settings.navigation === 'pages';
+    const tap = this.events.tap;
+    const removeTaps = tap && bindReaderTaps(document.documentElement, (x, y) => {
+      const bounds = this.frame.getBoundingClientRect();
+      tap(bounds.left + x, bounds.top + y);
+    });
     scrollView?.addEventListener('scroll', scroll, { passive: true });
     document.addEventListener('click', activate);
     document.addEventListener('keydown', keydown);
@@ -237,6 +245,7 @@ export class ChapterRenderer implements ReaderViewport {
       document.addEventListener('pointermove', pointerMove, { passive: true });
     }
     this.removeDocumentEvents = () => {
+      removeTaps?.();
       scrollView?.removeEventListener('scroll', scroll);
       document.removeEventListener('click', activate);
       document.removeEventListener('keydown', keydown);

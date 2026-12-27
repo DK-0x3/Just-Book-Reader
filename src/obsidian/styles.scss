@@ -6,7 +6,10 @@
 }
 
 body.is-mobile.jbr-mobile-reader-active {
-  .mobile-navbar, .mobile-toolbar {
+  .mobile-navbar,
+  .mobile-toolbar,
+  .workspace-leaf-content[data-type='just-book-reader-book'] > .view-header,
+  .mod-root .workspace-tab-header-container {
     display: none !important;
   }
 }

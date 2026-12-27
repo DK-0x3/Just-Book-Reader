@@ -1,6 +1,6 @@
 {
   "library": {
-    "title": "Библиотека",
+    "title": "Моя библиотека",
     "books": "Книги EPUB",
     "refresh": "Обновить",
     "scanning": "Поиск файлов EPUB…",
@@ -46,6 +46,12 @@
     "openLibrary": "Just Book Reader: не удалось открыть библиотеку."
   },
   "appearance": {
+    "language": "Язык интерфейса",
+    "languages": {
+      "auto": "Как в Obsidian",
+      "ru": "Русский",
+      "en": "English"
+    },
     "theme": "Тема",
     "obsidian": "Obsidian",
     "dark": "Тёмная",
@@ -65,7 +71,6 @@
     }
   },
   "reader": {
-    "label": "Чтение книги",
     "open": "Читать книгу «{title}»",
     "back": "В библиотеку",
     "navigation": "Навигация по главам",
@@ -94,6 +99,7 @@
     "nextPage": "Следующая страница",
     "progress": "Прогресс всей книги",
     "chapterCount": "Глава {current} из {total}",
+    "compactPage": "{page}/{total} · {percent}%",
     "bookPage": "Стр. {page} из {total} · {percent}%",
     "progressIndexing": "Рассчитываем прогресс чтения…",
     "progressUnavailable": "Прогресс чтения недоступен."

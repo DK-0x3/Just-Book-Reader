@@ -195,8 +195,9 @@ onUnmounted(() => {
   border-radius: var(--jbr-card-radius, 15px);
   background: color-mix(in srgb, var(--jbr-surface) 55%, var(--jbr-background));
   color: var(--jbr-text);
-  box-shadow: none;
-  transition: background var(--jbr-duration), border-color var(--jbr-duration);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--jbr-shadow) 30%, transparent);
+  transition: background-color var(--jbr-duration), border-color var(--jbr-duration),
+    box-shadow var(--jbr-duration), transform var(--jbr-duration);
 }
 
 .tooltipActive {
@@ -221,9 +222,13 @@ onUnmounted(() => {
   background: var(--jbr-surface);
   box-shadow: none;
   cursor: pointer;
+  transition: color 180ms, border-color 180ms;
 
-  &:hover {
-    background: var(--jbr-hover);
+  &:is(:hover, :focus-visible, :active) {
+    background: var(--jbr-surface);
+    border-color: var(--jbr-accent);
+    color: var(--jbr-accent);
+    box-shadow: none;
   }
 
   &:focus-visible {
@@ -279,8 +284,8 @@ onUnmounted(() => {
   overflow: hidden;
   border-radius: var(--jbr-cover-radius, 3px 7px 7px 3px);
   background: var(--jbr-surface);
-  box-shadow: none;
-  transition: transform var(--jbr-duration);
+  box-shadow: 2px 5px 12px var(--jbr-shadow);
+  transition: transform var(--jbr-duration), box-shadow var(--jbr-duration);
 }
 
 .coverFallback {
@@ -366,6 +371,7 @@ onUnmounted(() => {
 }
 
 .title {
+  transition: color 180ms;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -435,7 +441,7 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-.retry {
+.jbrBook button.retry {
   @include controls.control;
   margin-top: 4px;
   min-height: 36px;
@@ -479,9 +485,13 @@ onUnmounted(() => {
   .jbrBook:hover {
     background: color-mix(in srgb, var(--jbr-accent) 6%, var(--jbr-surface));
     border-color: color-mix(in srgb, var(--jbr-accent) 40%, var(--jbr-border));
+    box-shadow: 0 14px 30px var(--jbr-shadow),
+      0 0 22px color-mix(in srgb, var(--jbr-accent) 5%, transparent);
+    transform: var(--jbr-card-transform);
 
     .cover {
-      transform: var(--jbr-card-transform);
+      transform: var(--jbr-cover-transform);
+      box-shadow: 3px 9px 18px var(--jbr-shadow);
     }
 
     .title {

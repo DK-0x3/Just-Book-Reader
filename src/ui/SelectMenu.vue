@@ -22,6 +22,7 @@ const props = defineProps<{
     label: string;
   }[];
   label: string;
+  triggerId?: string;
   icon?: IconName;
   disabled?: boolean;
 }>();
@@ -281,6 +282,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="root" :class="$style.select">
     <button
+      :id="triggerId"
       ref="trigger"
       :class="$style.trigger"
       type="button"
@@ -334,14 +336,14 @@ onBeforeUnmount(() => {
   max-width: 100%;
 }
 
-.trigger {
+.select button.trigger {
   @include controls.control;
+  @include controls.field;
   width: 100%;
   justify-content: flex-start;
   text-align: start;
 
   &[aria-expanded="true"] {
-    border-color: var(--jbr-accent);
     background: var(--jbr-selected);
   }
 }

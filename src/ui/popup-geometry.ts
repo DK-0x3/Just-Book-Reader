@@ -14,7 +14,8 @@ export function popupViewport(anchor: HTMLElement, margin: number): PopupViewpor
   let top = viewport?.offsetTop ?? 0;
   let right = left + (viewport?.width ?? win?.innerWidth ?? 0);
   let bottom = top + (viewport?.height ?? win?.innerHeight ?? 0);
-  for (let parent = anchor.parentElement; parent && win; parent = parent.parentElement) {
+  const outsideModal = anchor.closest('dialog:modal')?.parentElement;
+  for (let parent = anchor.parentElement; parent && win && parent !== outsideModal; parent = parent.parentElement) {
     const style = win.getComputedStyle(parent);
     const paintContainment = /\b(strict|content|paint)\b/.test(style.contain);
     const clipsX = paintContainment || /^(auto|scroll|hidden|clip)$/.test(style.overflowX);

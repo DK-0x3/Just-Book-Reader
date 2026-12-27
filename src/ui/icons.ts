@@ -15,6 +15,7 @@ export const iconPaths = {
   search: 'm21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
   refresh: 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M18 18A8 8 0 0 1 5 15',
   close: 'm6 6 12 12M6 18 18 6',
+  bookOpen: 'M12 5Q7 2 3 4v16q4-2 9 1 5-3 9-1V4q-4-2-9 1v16',
   book: 'M6 3h13v18H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Zm0 0v15m-3 0h16',
   warning: 'm12 3 10 18H2L12 3Zm0 5v5m0 4h.01',
 } as const;

@@ -63,6 +63,18 @@ html[data-jbr-flow='pages'] :where(img, svg) {
   break-inside: avoid;
 }
 
+html[data-jbr-mobile] {
+  --jbr-reader-bottom: max(var(--jbr-reader-margin), 26px);
+
+  body {
+    padding-bottom: var(--jbr-reader-bottom) !important;
+  }
+
+  &[data-jbr-flow='pages'] :where(img, svg) {
+    max-height: calc(100vh - var(--jbr-reader-margin) - var(--jbr-reader-bottom));
+  }
+}
+
 img, svg {
   max-width: 100% !important;
   height: auto;

@@ -32,7 +32,7 @@ export class ContinuousRenderer implements ReaderViewport {
     private readonly book: ReaderBook,
     private readonly events: RendererEvents,
     private readonly settings: ReaderSettings,
-    private readonly frameTitle: string,
+    private readonly titleId: string,
   ) {
     this.width = scrollport.clientWidth;
     this.resize = new ResizeObserver(() => this.reflow());
@@ -81,7 +81,7 @@ export class ContinuousRenderer implements ReaderViewport {
 
   private async load(index: number): Promise<ChapterSlot> {
     const frame = this.scrollport.ownerDocument.createElement('iframe');
-    frame.title = this.frameTitle;
+    frame.setAttribute('aria-labelledby', this.titleId);
     frame.referrerPolicy = 'no-referrer';
     frame.style.position = 'absolute';
     frame.style.visibility = 'hidden';
@@ -209,6 +209,7 @@ export class ContinuousRenderer implements ReaderViewport {
   }
 
   private report(): void {
+    if (this.disposed || !this.scrollport.clientWidth) return;
     this.active = this.visibleSlot();
     const cfi = this.capture();
     this.lastCfi = cfi;

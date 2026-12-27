@@ -14,7 +14,7 @@ import {
   type ReaderSettings,
   type TypographySetting,
 } from '../../domain/reader-settings';
-import Icon from '../Icon.vue';
+import IconButton from '../IconButton.vue';
 import SettingsSelectField from './SettingsSelectField.vue';
 
 defineProps<{ settings: ReaderSettings }>();
@@ -90,25 +90,19 @@ function chooseFont(value: string): void {
   <div v-for="key in metrics" :key="key" :class="$style.field">
     <span>{{ t(`settings.${key}`) }}</span>
     <div :class="$style.stepper" role="group" :aria-label="t(`settings.${key}`)">
-      <button
-        :class="$style.iconButton"
-        type="button"
-        :aria-label="t('settings.decrease', { setting: t(`settings.${key}`) })"
+      <IconButton
+        icon="minus"
+        :label="t('settings.decrease', { setting: t(`settings.${key}`) })"
         :disabled="settings[key] <= typographyLimits[key].min"
         @click="emit('step', key, -1)"
-      >
-        <Icon name="minus" />
-      </button>
+      />
       <output>{{ n(settings[key]) }}{{ key === 'lineHeight' ? '' : ' px' }}</output>
-      <button
-        :class="$style.iconButton"
-        type="button"
-        :aria-label="t('settings.increase', { setting: t(`settings.${key}`) })"
+      <IconButton
+        icon="plus"
+        :label="t('settings.increase', { setting: t(`settings.${key}`) })"
         :disabled="settings[key] >= typographyLimits[key].max"
         @click="emit('step', key, 1)"
-      >
-        <Icon name="plus" />
-      </button>
+      />
     </div>
   </div>
 </template>
@@ -126,9 +120,5 @@ function chooseFont(value: string): void {
   align-items: center;
   text-align: center;
   font-variant-numeric: tabular-nums;
-}
-
-.stepper button.iconButton {
-  @include layout.iconButton;
 }
 </style>

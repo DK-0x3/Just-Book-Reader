@@ -3,9 +3,11 @@ import {
   isGalleryCardSize,
   isGallerySort,
   isGalleryTheme,
+  isInterfaceLanguage,
   type DeviceProfile,
   type GalleryCardSize,
   type GalleryTheme,
+  type InterfaceLanguage,
   type PreferencesData,
 } from '../domain/preferences';
 import {
@@ -42,6 +44,13 @@ export function profileData(data: PreferencesData, profile: DeviceProfile): Pref
   return settings;
 }
 
+export function readLanguage(data: unknown, profile: DeviceProfile): InterfaceLanguage {
+  const value = profileData(validatePreferences(data), profile).language;
+  if (value === undefined) return 'auto';
+  if (!isInterfaceLanguage(value)) throw new Error('invalid-language');
+  return value;
+}
+
 export function readTheme(data: unknown, profile: DeviceProfile): GalleryTheme {
   const value = profileData(validatePreferences(data), profile).galleryTheme;
   if (value === undefined) return 'obsidian';
@@ -74,6 +83,11 @@ export function withSettings(data: unknown, profile: DeviceProfile, settings: Pr
       [profile]: { ...profileData(record, profile), ...settings },
     },
   };
+}
+
+export function withLanguage(data: unknown, profile: DeviceProfile, language: InterfaceLanguage): PreferencesData {
+  if (!isInterfaceLanguage(language)) throw new Error('invalid-language');
+  return withSettings(data, profile, { language });
 }
 
 export function withTheme(data: unknown, profile: DeviceProfile, theme: GalleryTheme): PreferencesData {

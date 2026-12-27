@@ -1,12 +1,18 @@
 import type { BookSort } from './library';
 import type { ReaderSettings } from './reader-settings';
 
+export const interfaceLanguages = ['auto', 'ru', 'en'] as const;
+export type InterfaceLanguage = (typeof interfaceLanguages)[number];
 export const galleryThemes = ['obsidian', 'dark', 'light', 'sepia', 'eink'] as const;
 export type GalleryTheme = (typeof galleryThemes)[number];
 export const galleryCardSizes = ['small', 'medium', 'large', 'xlarge', 'huge'] as const;
 export type GalleryCardSize = (typeof galleryCardSizes)[number];
 export type DeviceProfile = 'desktop' | 'mobile';
 export type PreferencesData = Record<string, unknown>;
+
+export function isInterfaceLanguage(value: unknown): value is InterfaceLanguage {
+  return interfaceLanguages.some(language => language === value);
+}
 
 export function isGalleryTheme(value: unknown): value is GalleryTheme {
   return galleryThemes.some(theme => theme === value);
@@ -21,6 +27,7 @@ export function isGallerySort(value: unknown): value is BookSort {
 }
 
 export interface GalleryAppearance {
+  readonly language: InterfaceLanguage;
   readonly theme: GalleryTheme;
   readonly cardSize: GalleryCardSize;
 }

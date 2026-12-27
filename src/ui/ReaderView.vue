@@ -9,6 +9,7 @@ import type { ReaderService, ReadingSession } from '../app/reader-service';
 import ChapterContents from './ChapterContents.vue';
 import { ChapterRenderer, type ReaderViewport, type RendererEvents } from './chapter-renderer';
 import { ContinuousRenderer } from './continuous-renderer';
+import { bindReaderTaps, readerTapAction } from './reader-tap';
 import Icon from './Icon.vue';
 
 const AUTOSAVE_DELAY_MS = 400;
@@ -28,6 +29,9 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n({ useScope: 'global' });
 const root = ref<HTMLElement>();
+const viewport = ref<HTMLElement>();
+const titleId = useId();
+const controlsHidden = ref(false);
 const frame = ref<HTMLIFrameElement>();
 const scrollport = ref<HTMLElement>();
 const back = ref<HTMLButtonElement>();
@@ -51,6 +55,7 @@ const positionWarning = ref(false);
 const currentPosition = shallowRef<{ cfi: string; atEnd: boolean }>();
 const progressIndex = ref<'pending' | 'indexing' | 'complete'>('pending');
 let settingsCfi: string | undefined;
+let removeTaps: (() => void) | undefined;
 let openController: AbortController | undefined;
 let renderer: ReaderViewport | undefined;
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -66,6 +71,8 @@ const wholeBook = computed(() => displayedSettings.value.scope === 'book');
 const paginated = computed(() => displayedSettings.value.navigation === 'pages');
 const continuous = computed(() => wholeBook.value && !paginated.value);
 const toolbarUsesPages = computed(() => wholeBook.value && paginated.value);
+const previousLabel = computed(() => t(toolbarUsesPages.value ? 'reader.previousPage' : 'reader.previous'));
+const nextLabel = computed(() => t(toolbarUsesPages.value ? 'reader.nextPage' : 'reader.next'));
 const hasPreviousChapter = computed(() => chapterIndex.value > 0);
 const hasNextChapter = computed(() => chapterIndex.value + 1 < (session.value?.book.chapters.length ?? 0));
 const hasPreviousPage = computed(() => pageIndex.value > 0 || (wholeBook.value && hasPreviousChapter.value));
@@ -164,6 +171,7 @@ async function flush(final = false): Promise<boolean> {
 }
 
 const rendererEvents: RendererEvents = {
+  tap: props.mobile ? onTap : undefined,
   position: positionChanged,
   activeSection: index => {
     activeTocIndex.value = index;
@@ -190,7 +198,7 @@ async function mountRenderer(reading: ReadingSession, settings: ReaderSettings):
   if (disposed) return;
   if (!frame.value || !scrollport.value) throw new Error('missing-reader-viewport');
   renderer = continuous.value
-    ? new ContinuousRenderer(scrollport.value, reading.book, rendererEvents, settings, t('reader.document'))
+    ? new ContinuousRenderer(scrollport.value, reading.book, rendererEvents, settings, titleId)
     : new ChapterRenderer(frame.value, reading.book, rendererEvents, settings);
 }
 
@@ -242,6 +250,20 @@ function stepPage(direction: -1 | 1): void {
 function stepFromToolbar(direction: -1 | 1): void {
   if (toolbarUsesPages.value) stepPage(direction);
   else stepChapter(direction);
+}
+
+function onTap(x: number, y: number): void {
+  if (disposed || !session.value || !root.value || loading.value || closing.value
+    || contentsOpen.value || props.settingsVisible || loadError.value || saveError.value) return;
+  const action = readerTapAction(x, y, root.value.getBoundingClientRect(), controlsHidden.value, paginated.value);
+  if (action === 'toggle') controlsHidden.value = !controlsHidden.value;
+  if (action === 'previous' && !previousEdgeDisabled.value) stepPage(-1);
+  if (action === 'next' && !nextEdgeDisabled.value) stepPage(1);
+}
+
+function closePanels(): void {
+  contentsOpen.value = false;
+  controlsHidden.value = false;
 }
 
 function updateHoveredEdge(pointerType: string, x: number, width: number): void {
@@ -339,7 +361,8 @@ function closeContents(): boolean {
 function onReaderKey(event: KeyboardEvent): void {
   if (event.defaultPrevented || props.settingsVisible) return;
   if (event.key === 'Escape') {
-    if (closeContents()) {
+    if (closeContents() || controlsHidden.value) {
+      controlsHidden.value = false;
       event.preventDefault();
       event.stopPropagation();
     }
@@ -395,7 +418,12 @@ function leaveWithoutSaving(): void {
 
 watch(() => props.theme, () => renderer?.updateTheme(), { flush: 'post' });
 
+watch([loadError, saveError], ([load, save]) => {
+  if (load || save) closePanels();
+});
+
 onMounted(() => {
+  if (props.mobile && viewport.value) removeTaps = bindReaderTaps(viewport.value, onTap);
   back.value?.focus();
   const document = root.value?.ownerDocument;
   document?.addEventListener('visibilitychange', visibilityChanged);
@@ -406,6 +434,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   void flush();
   disposed = true;
+  removeTaps?.();
   navigationRequestId++;
   const document = root.value?.ownerDocument;
   document?.removeEventListener('visibilitychange', visibilityChanged);
@@ -415,29 +444,30 @@ onBeforeUnmount(() => {
   session.value?.destroy();
 });
 
-defineExpose({ flush });
+defineExpose({ flush, closePanels });
 </script>
 
 <template>
   <section
     ref="root"
-    :class="$style.reader"
-    :aria-label="t('reader.label')"
+    :class="[$style.reader, { [$style.immersive]: mobile, [$style.compact]: controlsHidden }]"
+    :aria-labelledby="titleId"
     :aria-busy="loading"
     tabindex="-1"
     @keydown="onReaderKey"
   >
-    <header :class="$style.header">
+    <header :class="$style.header" :inert="controlsHidden">
       <button
         ref="back"
         :class="$style.control"
         type="button"
+        :aria-label="mobile ? t('reader.back') : undefined"
         :disabled="closing"
         @click="close"
       >
-        <Icon name="back" />{{ t('reader.back') }}
+        <Icon name="back" /><span v-if="!mobile">{{ t('reader.back') }}</span>
       </button>
-      <h1 :class="$style.title">{{ session?.book.title || title }}</h1>
+      <h1 :id="titleId" :class="$style.title">{{ session?.book.title || title }}</h1>
       <span v-if="saving" role="status">{{ t('reader.saving') }}</span>
       <button
         :class="[$style.control, $style.settingsButton]"
@@ -451,16 +481,21 @@ defineExpose({ flush });
     <nav
       v-if="session"
       :class="$style.navigation"
+      :inert="controlsHidden"
       :aria-label="t('reader.navigation')"
     >
       <button
         :class="$style.control"
         type="button"
+        :aria-label="mobile ? previousLabel : undefined"
         :aria-disabled="previousDisabled"
         :aria-keyshortcuts="toolbarUsesPages ? 'ArrowLeft' : 'Alt+ArrowLeft'"
         :tabindex="previousDisabled ? -1 : undefined"
         @click="stepFromToolbar(-1)"
-      >{{ t(toolbarUsesPages ? 'reader.previousPage' : 'reader.previous') }}</button>
+      >
+        <Icon v-if="mobile" name="chevronRight" />
+        <span v-else>{{ previousLabel }}</span>
+      </button>
       <button
         ref="contentsToggle"
         :class="$style.control"
@@ -475,11 +510,15 @@ defineExpose({ flush });
       <button
         :class="$style.control"
         type="button"
+        :aria-label="mobile ? nextLabel : undefined"
         :aria-disabled="nextDisabled"
         :aria-keyshortcuts="toolbarUsesPages ? 'ArrowRight' : 'Alt+ArrowRight'"
         :tabindex="nextDisabled ? -1 : undefined"
         @click="stepFromToolbar(1)"
-      >{{ t(toolbarUsesPages ? 'reader.nextPage' : 'reader.next') }}</button>
+      >
+        <Icon v-if="mobile" name="chevronRight" />
+        <span v-else>{{ nextLabel }}</span>
+      </button>
     </nav>
     <div
       v-if="positionWarning"
@@ -516,6 +555,7 @@ defineExpose({ flush });
       >{{ t('reader.retry') }}</button>
     </div>
     <div
+      ref="viewport"
       :class="$style.viewport"
       @pointermove="hoverViewport"
       @pointerleave="hoveredEdge = undefined"
@@ -531,7 +571,7 @@ defineExpose({ flush });
         v-show="!continuous"
         ref="frame"
         :class="[$style.frame, { [$style.hidden]: loading || !session, [$style.paginated]: paginated }]"
-        :title="t('reader.document')"
+        :aria-labelledby="titleId"
         referrerpolicy="no-referrer"
       />
       <div
@@ -542,7 +582,7 @@ defineExpose({ flush });
         :aria-label="t('reader.document')"
         tabindex="0"
       />
-      <template v-if="session && paginated && !loadError && !contentsOpen">
+      <template v-if="session && paginated && !loadError && !contentsOpen && !controlsHidden">
         <button
           :class="[$style.edge, $style.previousEdge, { [$style.edgeVisible]: mobile || hoveredEdge === -1 }]"
           type="button"
@@ -569,6 +609,7 @@ defineExpose({ flush });
       <ChapterContents
         v-if="contentsOpen && session"
         :id="contentsId"
+        :class="$style.contents"
         :entries="session.book.toc"
         :active-index="activeTocIndex"
         :busy="loading"
@@ -577,25 +618,27 @@ defineExpose({ flush });
         @close="closeContents"
       />
     </div>
+    <div
+      v-if="progress"
+      :class="$style.progress"
+      role="progressbar"
+      :aria-label="t('reader.progress')"
+      :aria-valuenow="progress.percent"
+      :aria-valuetext="progressLabel"
+      aria-valuemin="0"
+      aria-valuemax="100"
+    >
+      <div :class="$style.progressValue" :style="{ width: `${progress.percent}%` }" />
+    </div>
     <footer v-if="session && (!loadError || currentPosition)" :class="$style.footer">
-      <div
-        v-if="progress"
-        :class="$style.progress"
-        role="progressbar"
-        :aria-label="t('reader.progress')"
-        :aria-valuenow="progress.percent"
-        :aria-valuetext="progressLabel"
-        aria-valuemin="0"
-        aria-valuemax="100"
-      >
-        <div :class="$style.progressValue" :style="{ width: `${progress.percent}%` }" />
-      </div>
       <span :class="$style.chapter">{{ chapterLabel }}</span>
       <div :class="$style.positionDetails">
-        <span v-if="!wholeBook">
+        <span v-if="!wholeBook && !controlsHidden">
           {{ t('reader.chapterCount', { current: chapterIndex + 1, total: session.book.chapters.length }) }}
         </span>
-        <span v-if="progress" aria-hidden="true">{{ progressLabel }}</span>
+        <span v-if="progress" aria-hidden="true">
+          {{ controlsHidden ? t('reader.compactPage', { ...progress }) : progressLabel }}
+        </span>
         <span v-else role="status">
           {{ t(progressIndex === 'complete' ? 'reader.progressUnavailable' : 'reader.progressIndexing') }}
         </span>
@@ -639,7 +682,7 @@ defineExpose({ flush });
   white-space: nowrap;
 }
 
-.control {
+.reader button.control {
   @include controls.control;
 
   &[aria-disabled='true'] {
@@ -661,7 +704,7 @@ defineExpose({ flush });
     margin: 0 0 8px;
   }
 
-  button {
+  button.control {
     margin: 0 8px 4px 0;
   }
 }
@@ -752,10 +795,8 @@ defineExpose({ flush });
   display: grid;
   flex: none;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 3px auto auto;
   gap: 5px;
   padding: 6px 20px;
-  border-top: 1px solid var(--jbr-border);
   color: var(--jbr-muted);
   font-size: 12px;
   line-height: 1.4;
@@ -763,7 +804,6 @@ defineExpose({ flush });
 }
 
 .chapter {
-  grid-row: 2;
   color: var(--jbr-text);
   font-size: 13px;
   overflow: hidden;
@@ -772,7 +812,6 @@ defineExpose({ flush });
 }
 
 .positionDetails {
-  grid-row: 3;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -780,6 +819,9 @@ defineExpose({ flush });
 }
 
 .progress {
+  flex: none;
+  height: 3px;
+  margin: 6px 20px 0;
   overflow: hidden;
   border-radius: 2px;
   background-color: var(--jbr-border);
@@ -802,6 +844,127 @@ defineExpose({ flush });
 
   .footer {
     padding-inline: 12px;
+  }
+
+  .progress {
+    margin-inline: 12px;
+  }
+}
+
+.immersive {
+  --panel-background: color-mix(in srgb, var(--jbr-background) 90%, transparent);
+  --panel-blur: blur(12px);
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+
+  [data-theme='eink'] & {
+    --panel-background: var(--jbr-background);
+    --panel-blur: none;
+  }
+
+  .viewport {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+  }
+
+  .frame, .scrollport, .scrollport > iframe {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .scrollport {
+    scrollbar-gutter: auto;
+  }
+
+  .progress {
+    position: absolute;
+    z-index: 3;
+    inset: 0 0 auto;
+    margin: 0;
+    border-radius: 0;
+    pointer-events: none;
+  }
+
+  .header, .navigation, .footer, .notice {
+    z-index: 2;
+    background: var(--panel-background);
+    -webkit-backdrop-filter: var(--panel-blur);
+    backdrop-filter: var(--panel-blur);
+  }
+
+  .header, .navigation {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 0;
+  }
+
+  .header {
+    padding-top: max(10px, env(safe-area-inset-top));
+  }
+
+  .title {
+    flex-basis: 0;
+    font-size: 15px;
+    text-align: center;
+  }
+
+  .settingsButton span {
+    display: none;
+  }
+
+  button.control {
+    flex: none;
+    min-width: 42px;
+    padding: 9px;
+  }
+
+  .navigation {
+    order: 1;
+    margin-top: auto;
+    justify-content: space-between;
+    padding-bottom: 0;
+
+    button:first-child svg {
+      transform: rotate(180deg);
+    }
+  }
+
+  .footer {
+    order: 2;
+    padding: 6px 12px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .contents {
+    z-index: 4;
+    inset: calc(68px + env(safe-area-inset-top)) 8px calc(110px + env(safe-area-inset-bottom));
+    width: auto;
+
+    @media (max-height: 480px) {
+      inset-block: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-bottom));
+    }
+  }
+
+  &.compact {
+    .header, .navigation {
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .chapter, .notice {
+      display: none;
+    }
+
+    .footer {
+      padding-block: 4px max(4px, env(safe-area-inset-bottom));
+      pointer-events: none;
+    }
   }
 }
 </style>

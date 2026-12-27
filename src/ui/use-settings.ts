@@ -1,6 +1,7 @@
 import { nextTick, onUnmounted, ref, shallowRef } from 'vue';
+import { useI18n } from 'vue-i18n';
 import type { PreferencesService } from '../app/preferences-service';
-import { isGalleryCardSize, isGalleryTheme } from '../domain/preferences';
+import { isGalleryCardSize, isGalleryTheme, isInterfaceLanguage } from '../domain/preferences';
 import {
   typographyLimits,
   type ReaderSettings,
@@ -8,13 +9,20 @@ import {
 } from '../domain/reader-settings';
 
 export function useSettings(preferences: PreferencesService) {
+  const { locale } = useI18n({ useScope: 'global' });
+  const hostLocale = locale.value;
   const appearance = shallowRef(preferences.snapshot());
   const settingsOpen = ref(false);
   let settingsTrigger: HTMLButtonElement | undefined;
   const unsubscribe = preferences.subscribe(value => {
     appearance.value = value;
+    locale.value = value.language === 'auto' ? hostLocale : value.language;
   });
   onUnmounted(unsubscribe);
+
+  function changeLanguage(value: string): void {
+    if (isInterfaceLanguage(value)) void preferences.setLanguage(value);
+  }
 
   function changeTheme(value: string): void {
     if (isGalleryTheme(value)) void preferences.setTheme(value);
@@ -53,6 +61,7 @@ export function useSettings(preferences: PreferencesService) {
     settingsOpen,
     openSettings,
     closeSettings,
+    changeLanguage,
     changeTheme,
     changeCardSize,
     changeReaderSettings,

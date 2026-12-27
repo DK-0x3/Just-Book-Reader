@@ -12,6 +12,7 @@ import BookDetails from './BookDetails.vue';
 import SettingsModal from './SettingsModal.vue';
 import SelectMenu from './SelectMenu.vue';
 import Icon from './Icon.vue';
+import IconButton from './IconButton.vue';
 import { galleryCardSizes, galleryThemes, isGallerySort } from '../domain/preferences';
 import { useSettings } from './use-settings';
 
@@ -24,7 +25,7 @@ const service = props.service;
 const preferences = props.preferences;
 const {
   appearance, settingsOpen, openSettings, closeSettings,
-  changeTheme, changeCardSize, changeReaderSettings, stepReaderSetting,
+  changeLanguage, changeTheme, changeCardSize, changeReaderSettings, stepReaderSetting,
 } = useSettings(preferences);
 const { t } = useI18n({ useScope: 'global' });
 const snapshot = shallowRef<LibrarySnapshot>({ books: [], scanning: true });
@@ -182,9 +183,12 @@ onUnmounted(() => {
   >
     <div :class="$style.page">
       <header :class="$style.heading">
-        <div>
-          <p :class="$style.eyebrow">Just Book Reader</p>
-          <h1 :class="$style.title">{{ t('library.title') }}</h1>
+        <div :class="$style.brand">
+          <span :class="$style.logo"><Icon name="bookOpen" /></span>
+          <div>
+            <p :class="$style.eyebrow">Just Book Reader</p>
+            <h1 :class="$style.title">{{ t('library.title') }}</h1>
+          </div>
         </div>
         <div :class="$style.actions">
           <button :class="$style.control" type="button" @click="gallerySettings">
@@ -227,15 +231,13 @@ onUnmounted(() => {
               :placeholder="t('library.search')"
             />
           </label>
-          <button
+          <IconButton
             v-if="query"
-            :class="$style.control"
-            type="button"
-            :aria-label="t('library.clearSearch')"
+            :class="$style.clearButton"
+            icon="close"
+            :label="t('library.clearSearch')"
             @click="clearSearch"
-          >
-            <Icon name="close" />
-          </button>
+          />
         </div>
         <div :class="[$style.field, $style.cardSize]">
           <span :class="$style.label">{{ t('appearance.cardSize') }}</span>
@@ -351,6 +353,7 @@ onUnmounted(() => {
       @reader-change="changeReaderSettings"
       @reader-step="stepReaderSetting"
       @theme-change="changeTheme"
+      @language-change="changeLanguage"
       @card-size-change="changeCardSize"
     />
   </section>
@@ -394,7 +397,7 @@ onUnmounted(() => {
 .heading {
   display: flex;
   justify-content: space-between;
-  align-items: end;
+  align-items: center;
   flex-wrap: wrap;
   gap: 24px;
   margin-bottom: 30px;
@@ -428,7 +431,7 @@ onUnmounted(() => {
   flex: 0 1 190px;
 }
 
-.control {
+.jbrGallery button.control {
   @include controls.control;
   flex: none;
 }
@@ -449,7 +452,13 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.search button.clearButton {
+  width: 44px;
+  min-height: 44px;
+}
+
 .searchField {
+  @include controls.field;
   display: flex;
   align-items: center;
   flex: 1;
@@ -462,39 +471,11 @@ onUnmounted(() => {
   color: var(--jbr-muted);
   background: var(--jbr-surface);
 
-  &:focus-within {
-    @include controls.focus;
-  }
-
-  input {
-    appearance: none;
-    flex: 1;
-    min-width: 0;
+  > input[type='search'] {
+    @include controls.searchInput;
     width: 100%;
     height: 42px;
-    margin: 0;
     padding: 0;
-    border: 0;
-    border-radius: 0;
-    box-shadow: none;
-    background: transparent;
-    color: var(--jbr-text);
-    font: inherit;
-
-    &::placeholder {
-      color: var(--jbr-muted);
-      opacity: 1;
-    }
-
-    &:focus {
-      border: 0;
-      outline: none;
-      box-shadow: none;
-    }
-
-    &::-webkit-search-cancel-button {
-      appearance: none;
-    }
   }
 }
 
@@ -534,16 +515,44 @@ onUnmounted(() => {
   }
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: var(--jbr-card-radius, 17px);
+  border: 1px solid color-mix(in srgb, var(--jbr-accent) 20%, var(--jbr-border));
+  background: color-mix(in srgb, var(--jbr-accent) 10%, var(--jbr-background));
+  color: var(--jbr-accent);
+
+  > svg {
+    width: 26px;
+    height: 26px;
+  }
+}
+
 .eyebrow {
-  margin: 0 0 8px;
-  font-size: 12px;
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 600;
   color: var(--jbr-muted);
-  letter-spacing: .025em;
+  text-transform: uppercase;
+  letter-spacing: .16em;
 }
 
 .title {
   margin: 0;
   font-size: 30px;
+  letter-spacing: -.04em;
   font-weight: 600;
   line-height: 1.2;
   color: var(--jbr-text);

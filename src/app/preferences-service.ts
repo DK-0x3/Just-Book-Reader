@@ -3,10 +3,12 @@ import {
   isGalleryCardSize,
   isGallerySort,
   isGalleryTheme,
+  isInterfaceLanguage,
   type DeviceProfile,
   type DevicePreferences,
   type GalleryCardSize,
   type GalleryTheme,
+  type InterfaceLanguage,
   type PreferencesData,
   type PreferencesSnapshot,
   type PreferencesStorage,
@@ -16,10 +18,12 @@ import type { ReadingPosition, ReadingStore } from '../domain/reader';
 import {
   parseReaderSettings,
   readCardSize,
+  readLanguage,
   readReaderSettings,
   readSort,
   readTheme,
   withCardSize,
+  withLanguage,
   withReaderSettings,
   withSort,
   withTheme,
@@ -30,6 +34,7 @@ type PreferenceKey = keyof DevicePreferences;
 type ReadingPositionListener = (path: string, position: ReadingPosition) => void;
 
 const defaultDevicePreferences: DevicePreferences = {
+  language: 'auto',
   theme: 'obsidian',
   cardSize: 'medium',
   sort: 'title',
@@ -49,7 +54,7 @@ export class PreferencesService {
   private writeQueue = Promise.resolve();
   private pendingWriteCount = 0;
   private confirmed = defaultDevicePreferences;
-  private latestRequestIds: Record<PreferenceKey, number> = { theme: 0, cardSize: 0, sort: 0, reader: 0 };
+  private latestRequestIds: Record<PreferenceKey, number> = { language: 0, theme: 0, cardSize: 0, sort: 0, reader: 0 };
   private loadErrors = new Set<PreferenceKey>();
   private saveErrors = new Set<PreferenceKey>();
   private disposed = false;
@@ -120,6 +125,12 @@ export class PreferencesService {
     try {
       const data = await this.storage.read();
       this.loadErrors.clear();
+      let language = defaultDevicePreferences.language;
+      try {
+        language = readLanguage(data, this.profile);
+      } catch {
+        this.loadErrors.add('language');
+      }
       let reader = defaultDevicePreferences.reader;
       let sort = defaultDevicePreferences.sort;
       try {
@@ -136,6 +147,7 @@ export class PreferencesService {
         reader = this.state.reader;
       }
       this.confirmed = {
+        language,
         theme: readTheme(data, this.profile),
         cardSize: readCardSize(data, this.profile),
         sort,
@@ -144,6 +156,7 @@ export class PreferencesService {
       const pending = (key: PreferenceKey) => this.latestRequestIds[key] !== (requests?.[key] ?? 0);
       this.publish({
         ...this.state,
+        language: pending('language') ? this.state.language : this.confirmed.language,
         theme: pending('theme') ? this.state.theme : this.confirmed.theme,
         cardSize: pending('cardSize') ? this.state.cardSize : this.confirmed.cardSize,
         sort: pending('sort') ? this.state.sort : this.confirmed.sort,
@@ -156,6 +169,11 @@ export class PreferencesService {
       this.publish({ ...this.state, loading: false, error: 'load' });
       if (requests) throw error;
     }
+  }
+
+  setLanguage(language: InterfaceLanguage): Promise<boolean> {
+    if (!isInterfaceLanguage(language)) return Promise.resolve(false);
+    return this.update('language', language, data => withLanguage(data, this.profile, language));
   }
 
   setTheme(theme: GalleryTheme): Promise<boolean> {

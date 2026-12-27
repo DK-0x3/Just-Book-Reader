@@ -43,6 +43,42 @@ function deferred() {
   return { promise, resolve };
 }
 
+describe('interface language', () => {
+  it('defaults to the host language and persists overrides per profile', async () => {
+    const { storage } = memoryStorage(withTheme(undefined, 'desktop', 'dark'));
+    const desktop = new PreferencesService(storage, 'desktop');
+    await desktop.load();
+    expect(desktop.snapshot().language).toBe('auto');
+    await desktop.setLanguage('ru');
+
+    const reopened = new PreferencesService(storage, 'desktop');
+    const mobile = new PreferencesService(storage, 'mobile');
+    await Promise.all([reopened.load(), mobile.load()]);
+    expect(reopened.snapshot()).toMatchObject({ language: 'ru', theme: 'dark' });
+    expect(mobile.snapshot().language).toBe('auto');
+
+    await reopened.setLanguage('en');
+    await desktop.refresh();
+    expect(desktop.snapshot().language).toBe('en');
+    await desktop.setLanguage('auto');
+    await reopened.refresh();
+    expect(reopened.snapshot().language).toBe('auto');
+  });
+
+  it('rolls back a failed language change and preserves the stored document', async () => {
+    const s = memoryStorage();
+    const service = new PreferencesService(s.storage, 'desktop');
+    await service.load();
+    await service.setLanguage('ru');
+    s.replace({ schemaVersion: 2 });
+    const saving = service.setLanguage('en');
+    expect(service.snapshot().language).toBe('en');
+    expect(await saving).toBe(false);
+    expect(service.snapshot()).toMatchObject({ language: 'ru', error: 'save' });
+    expect(s.data()).toEqual({ schemaVersion: 2 });
+  });
+});
+
 describe('theme preference format', () => {
   it('defaults missing data and missing profiles to Obsidian without adding future settings', () => {
     expect(readTheme(undefined, 'desktop')).toBe('obsidian');
@@ -137,7 +173,7 @@ describe('host preference service', () => {
     await Promise.all([service.load(), service.load()]);
     expect(s.storage.read).toHaveBeenCalledOnce();
     expect(service.snapshot()).toEqual({
-      theme: 'eink', cardSize: 'medium', sort: 'title', reader: defaultReaderSettings,
+      language: 'auto', theme: 'eink', cardSize: 'medium', sort: 'title', reader: defaultReaderSettings,
       loading: false, saving: false, error: undefined,
     });
     stop();

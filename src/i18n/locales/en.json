@@ -1,6 +1,6 @@
 {
   "library": {
-    "title": "Library",
+    "title": "My library",
     "books": "EPUB books",
     "refresh": "Refresh",
     "scanning": "Scanning for EPUB files…",
@@ -46,6 +46,12 @@
     "openLibrary": "Just Book Reader: could not open the library."
   },
   "appearance": {
+    "language": "Interface language",
+    "languages": {
+      "auto": "Follow Obsidian",
+      "ru": "Русский",
+      "en": "English"
+    },
     "theme": "Theme",
     "obsidian": "Obsidian",
     "dark": "Dark",
@@ -65,7 +71,6 @@
     }
   },
   "reader": {
-    "label": "Book reader",
     "open": "Read {title}",
     "back": "Back to library",
     "navigation": "Chapter navigation",
@@ -94,6 +99,7 @@
     "nextPage": "Next page",
     "progress": "Whole-book progress",
     "chapterCount": "Chapter {current} of {total}",
+    "compactPage": "{page}/{total} · {percent}%",
     "bookPage": "Page {page} of {total} · {percent}%",
     "progressIndexing": "Calculating reading progress…",
     "progressUnavailable": "Reading progress is unavailable."

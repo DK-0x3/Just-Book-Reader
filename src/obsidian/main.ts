@@ -104,6 +104,7 @@ export default class JustBookReader extends Plugin {
     ));
     this.registerView(READER_TYPE, leaf => new BookReaderView(
       leaf, reader, preferences, localization, () => this.returnToGallery(leaf),
+      () => this.syncReader(),
     ));
     const { workspace, vault } = this.app;
     this.registerEvent(workspace.on('active-leaf-change', () => this.activeViewChanged()));
@@ -118,11 +119,18 @@ export default class JustBookReader extends Plugin {
       });
     };
     this.addRibbonIcon('book-open', 'Just Book Reader', open);
-    this.addCommand({
+    const command = this.addCommand({
       id: 'open-library',
       name: localization.global.t('commands.openLibrary'),
       callback: open,
     });
+    const hostLocale = localization.global.locale.value;
+    this.register(preferences.subscribe(({ language }) => {
+      const locale = language === 'auto' ? hostLocale : language;
+      if (localization.global.locale.value === locale) return;
+      localization.global.locale.value = locale;
+      command.name = localization.global.t('commands.openLibrary');
+    }));
   }
 
   async openGallery(): Promise<void> {
@@ -206,12 +214,22 @@ export default class JustBookReader extends Plugin {
 
   private activeViewChanged(): void {
     if (this.unloading) return;
+    this.syncReader();
+    this.app.workspace.getActiveViewOfType(GalleryView)?.refresh();
+  }
+
+  private syncReader(): void {
+    if (this.unloading) return;
     const { workspace } = this.app;
-    const reader = workspace.getActiveViewOfType(BookReaderView);
-    if (this.activeReader && this.activeReader !== reader) void this.activeReader.flush();
-    this.activeReader = reader ?? undefined;
+    const view = workspace.getActiveViewOfType(BookReaderView);
+    const reader = view?.ready ? view : undefined;
+    if (this.activeReader && this.activeReader !== reader) {
+      void this.activeReader.flush();
+      this.activeReader.setActive(false);
+    }
+    this.activeReader = reader;
+    reader?.setActive(true);
     workspace.containerEl.ownerDocument.body.classList.toggle('jbr-mobile-reader-active', Platform.isMobile && !!reader);
-    workspace.getActiveViewOfType(GalleryView)?.refresh();
   }
 
   onunload(): void {
