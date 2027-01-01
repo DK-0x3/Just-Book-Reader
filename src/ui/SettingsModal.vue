@@ -3,10 +3,11 @@ import { useI18n } from 'vue-i18n';
 import type { PreferencesSnapshot } from '../domain/preferences';
 import type { ReaderSettings, TypographySetting } from '../domain/reader-settings';
 import ModalDialog from './ModalDialog.vue';
+import TextWidthField from './settings/TextWidthField.vue';
 import LibraryAppearanceSection from './settings/LibraryAppearanceSection.vue';
 import ReadingSettingsSection from './settings/ReadingSettingsSection.vue';
 
-defineProps<{ preferences: PreferencesSnapshot }>();
+defineProps<{ preferences: PreferencesSnapshot; mobile: boolean }>();
 
 const emit = defineEmits<{
   close: [];
@@ -27,6 +28,11 @@ const { t } = useI18n({ useScope: 'global' });
         :settings="preferences.reader"
         @change="emit('readerChange', $event)"
         @step="(setting, direction) => emit('readerStep', setting, direction)"
+      />
+      <TextWidthField
+        v-if="!mobile"
+        :value="preferences.reader.textWidth"
+        @change="emit('readerChange', { textWidth: $event })"
       />
     </fieldset>
 

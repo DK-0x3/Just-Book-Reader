@@ -105,7 +105,7 @@ export class ReaderArchive {
   private readonly metadata = new Map<string, XMLDocument>();
   private readonly abort = () => this.destroy();
   private usedBytes = 0;
-  private indexedBytes = 0;
+  private readonly indexedBytes = { progress: 0, navigation: 0 };
   private disposed = false;
 
   private constructor(private zip: JSZip, private readonly signal: AbortSignal, packagePath: string) {
@@ -262,13 +262,13 @@ export class ReaderArchive {
     return document;
   };
 
-  async requestIndexBody(url: string): Promise<Element> {
+  async requestIndexBody(url: string, purpose: 'progress' | 'navigation' = 'progress'): Promise<Element> {
     this.check();
     // Indexing has its own budget so scanning later chapters cannot limit rendering.
-    const remaining = MAX_READER_TOTAL_BYTES - this.indexedBytes;
+    const remaining = MAX_READER_TOTAL_BYTES - this.indexedBytes[purpose];
     const bytes = await boundedEntry(this.zip, this.path(url), Math.min(remaining, MAX_READER_XML_BYTES), this.controller.signal);
     this.check();
-    this.indexedBytes += bytes.length;
+    this.indexedBytes[purpose] += bytes.length;
     const document = xml(new TextDecoder().decode(bytes));
     return chapterStructure(document).body;
   }

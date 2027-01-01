@@ -38,6 +38,14 @@ export interface ReaderTarget {
   readonly fragment: string;
 }
 
+export interface LogicalChapter {
+  readonly start: ReaderTarget;
+  readonly last: number;
+  readonly stop?: string;
+  readonly tocIndex?: number;
+  readonly label?: string;
+}
+
 export interface ReadingProgress {
   readonly percent: number;
   readonly page: number;
@@ -49,6 +57,7 @@ export interface ReaderBook {
   readonly chapters: readonly Chapter[];
   readonly toc: readonly TocEntry[];
   chapter(index: number): Promise<string>;
+  logicalChapters(): Promise<readonly LogicalChapter[]>;
   indexProgress(): Promise<void>;
   progress(cfi: string, atEnd?: boolean): ReadingProgress | undefined;
   target(href: string, current?: number): ReaderTarget;

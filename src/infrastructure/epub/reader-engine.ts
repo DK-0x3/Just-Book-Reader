@@ -4,11 +4,13 @@ import {
   MAX_CFI_LENGTH,
   READER_LINK_ATTRIBUTE,
   type Chapter,
+  type LogicalChapter,
   type ReaderBook,
   type ReaderTarget,
   type ReadingProgress,
   type TocEntry,
 } from '../../domain/reader';
+import { logicalChapters, spineChapters } from './logical-chapters';
 import { ReaderArchive } from './reader-archive';
 import { MAX_TOC_DEPTH } from './reader-policy';
 import { ReadingProgressIndex } from './reader-progress';
@@ -22,6 +24,7 @@ export class ReaderEngine implements ReaderBook {
   private disposed = false;
   private chapterQueue: Promise<void> = Promise.resolve();
   private progressIndex?: ReadingProgressIndex;
+  private chapterPlan?: Promise<readonly LogicalChapter[]>;
   private progressJob?: Promise<void>;
   private readonly abort = () => this.destroy();
 
@@ -155,6 +158,17 @@ export class ReaderEngine implements ReaderBook {
     return loading;
   }
 
+  logicalChapters(): Promise<readonly LogicalChapter[]> {
+    this.check();
+    return this.chapterPlan ??= logicalChapters(this, index => {
+      this.check();
+      return this.archive.requestIndexBody(this.section(index).url, 'navigation');
+    }).catch(() => {
+      this.check();
+      return spineChapters(this.chapters);
+    });
+  }
+
   indexProgress(): Promise<void> {
     if (this.disposed) return Promise.resolve();
     return this.progressJob ??= this.buildProgressIndex().catch(() => {
@@ -223,6 +237,7 @@ export class ReaderEngine implements ReaderBook {
     this.signal.removeEventListener('abort', this.abort);
     this.archive.destroy();
     this.book.destroy();
+    this.chapterPlan = undefined;
     this.progressIndex = undefined;
     this.chapterIndices.clear();
     this.sections = [];

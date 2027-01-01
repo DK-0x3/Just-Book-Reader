@@ -7,9 +7,9 @@ export function isOutsideDialog(event: MouseEvent, dialog: HTMLElement | undefin
 
 export function keepDialogFocus(event: KeyboardEvent, dialog: HTMLDialogElement | undefined): void {
   if (!dialog) return;
-  const buttons = dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
-  const first = buttons[0];
-  const last = buttons[buttons.length - 1];
+  const controls = dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)');
+  const first = controls[0];
+  const last = controls[controls.length - 1];
   if (!first || !last) return;
   const active = dialog.ownerDocument.activeElement;
   if (event.shiftKey && active === first) {

@@ -13,7 +13,7 @@ withDefaults(defineProps<{
 
 const emit = defineEmits<{
   toggle: [index: number];
-  select: [href: string];
+  select: [index: number];
 }>();
 const { t } = useI18n({ useScope: 'global' });
 </script>
@@ -45,7 +45,7 @@ const { t } = useI18n({ useScope: 'global' });
           :data-section-match="row.matchesSearch || undefined"
           :aria-current="row.index === activeIndex ? 'location' : undefined"
           :disabled="busy"
-          @click="emit('select', row.href)"
+          @click="emit('select', row.index)"
         >{{ row.label }}</button>
       </div>
       <ChapterContentsRows

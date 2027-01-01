@@ -419,6 +419,35 @@ describe('reader preferences', () => {
   });
 });
 
+describe('desktop text width', () => {
+  it('defaults older profiles to 80 ch and restores custom widths without changing the mobile profile', async () => {
+    const mobile = { readerSettings: { fontSize: 22, textWidth: 100 } };
+    const storage = memoryStorage({
+      schemaVersion: 1,
+      profiles: { desktop: { readerSettings: { fontSize: 17 } }, mobile },
+    });
+    const service = new PreferencesService(storage.storage, 'desktop');
+    await service.load();
+    expect(service.snapshot().reader.textWidth).toBe(80);
+    expect(await service.setReaderSettings({ ...service.snapshot().reader, textWidth: 87 })).toBe(true);
+    const reopened = new PreferencesService(storage.storage, 'desktop');
+    await reopened.load();
+    expect(reopened.snapshot().reader).toMatchObject({ fontSize: 17, textWidth: 87 });
+    expect(storage.data()).toMatchObject({ profiles: { mobile } });
+  });
+
+  it.each([20, 60, 70, 80, 90, 100, 240])('accepts a width of %i ch', textWidth => {
+    const data = withReaderSettings(undefined, 'desktop', { ...defaultReaderSettings, textWidth });
+    expect(readReaderSettings(data, 'desktop').textWidth).toBe(textWidth);
+  });
+
+  it.each([19, 241, 87.5, Infinity, NaN, '80', null])('rejects invalid widths (%s)', textWidth => {
+    const data = { schemaVersion: 1, profiles: { desktop: { readerSettings: { textWidth } } } };
+    expect(() => readReaderSettings(data, 'desktop')).toThrow('invalid-reader-settings');
+    expect(() => withReaderSettings(data, 'desktop', defaultReaderSettings)).toThrow('invalid-reader-settings');
+  });
+});
+
 describe('gallery sort preferences', () => {
   it('defaults to title and reloads sort independently for the two device profiles', async () => {
     const source = {

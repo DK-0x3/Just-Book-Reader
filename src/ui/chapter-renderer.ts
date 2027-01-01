@@ -1,6 +1,7 @@
 import { READER_LINK_ATTRIBUTE, type ReaderBook, type ReaderTarget } from '../domain/reader';
 import type { ReaderSettings } from '../domain/reader-settings';
 import documentStyles from './reader-document.scss?inline';
+import { findAnchor, type ChapterWindow } from './chapter-window';
 import { bindReaderTaps } from './reader-tap';
 
 const POSITION_CAPTURE_DELAY_MS = 150;
@@ -33,6 +34,17 @@ const readerFontFamilies: Record<ReaderSettings['font'], string> = {
   sans: 'system-ui, sans-serif',
   mono: 'ui-monospace, monospace',
 };
+
+export function readerHostStyle(settings: ReaderSettings, mobile: boolean) {
+  if (mobile) return undefined;
+  const { textWidth, margin, font, fontSize } = settings;
+  return {
+    fontFamily: readerFontFamilies[font] || 'var(--font-text, Georgia, serif)',
+    fontSize: `${fontSize}px`,
+    maxWidth: `calc(${textWidth}ch + ${2 * margin}px)`,
+    marginInline: 'auto',
+  };
+}
 
 interface SectionAnchor {
   tocIndex: number;
@@ -77,7 +89,6 @@ export class ChapterRenderer implements ReaderViewport {
   private readonly window: Window;
   private readonly resize?: ResizeObserver;
   private readonly themeObserver: MutationObserver;
-  private readonly tocByChapter: ReadonlyMap<number, readonly TocAnchor[]>;
   private renderController?: AbortController;
   private document?: Document;
   private removeDocumentEvents?: () => void;
@@ -98,11 +109,11 @@ export class ChapterRenderer implements ReaderViewport {
     private readonly events: RendererEvents,
     private readonly settings: ReaderSettings,
     private readonly embedded = false,
+    private readonly chapterWindow?: ChapterWindow,
   ) {
     const window = frame.ownerDocument.defaultView;
     if (!window) throw new Error('missing-window');
     this.window = window;
-    this.tocByChapter = indexBookAnchors(book);
     frame.setAttribute('sandbox', READER_FRAME_SANDBOX);
     if (!embedded) {
       this.resize = new ResizeObserver(() => this.reflow());
@@ -151,7 +162,8 @@ export class ChapterRenderer implements ReaderViewport {
       this.document = document;
       this.chapterIndex = target.index;
       this.restoredPosition = undefined;
-      this.indexSectionAnchors(document);
+      this.chapterWindow?.prepare(this.book, document, target.index);
+      if (!this.chapterWindow) this.indexSectionAnchors(document);
       document.documentElement.dataset.jbrFlow = this.embedded ? 'embedded' : this.settings.navigation;
       if (this.events.tap) document.documentElement.dataset.jbrMobile = '';
       const style = document.createElement('style');
@@ -172,10 +184,10 @@ export class ChapterRenderer implements ReaderViewport {
           restored = false;
           document.defaultView?.scrollTo(0, 0);
         }
-      } else if (target.fragment) {
-        this.scrollToFragment(target.fragment);
       } else if (end && this.settings.navigation === 'pages') {
         this.scrollToPage(this.pageState().count - 1);
+      } else if (target.fragment) {
+        this.scrollToFragment(target.fragment);
       } else {
         document.defaultView?.scrollTo(0, 0);
       }
@@ -258,25 +270,20 @@ export class ChapterRenderer implements ReaderViewport {
   }
 
   private indexSectionAnchors(document: Document): void {
-    const sections = this.tocByChapter.get(this.chapterIndex) ?? [];
+    const sections = indexBookAnchors(this.book).get(this.chapterIndex) ?? [];
     this.chapterTocIndex = sections.find(section => !section.fragment)?.tocIndex ?? sections[0]?.tocIndex;
     this.requestedSection = undefined;
     this.sectionAnchors = sections.flatMap(({ tocIndex, fragment }) => {
-      const element = fragment ? this.findAnchor(document, fragment) : undefined;
+      const element = fragment ? findAnchor(document, fragment) : undefined;
       return element ? [{ tocIndex, element }] : [];
     });
-  }
-
-  private findAnchor(document: Document, fragment: string): HTMLElement | undefined {
-    return document.getElementById(fragment)
-      ?? Array.from(document.getElementsByName(fragment)).find(element => element.localName === 'a');
   }
 
   private scrollToFragment(fragment: string): void {
     const document = this.document;
     const view = document?.defaultView;
     if (!document || !view) return;
-    const anchor = this.findAnchor(document, fragment);
+    const anchor = findAnchor(document, fragment);
     if (!anchor) return;
     this.scrollToRect(anchor.getBoundingClientRect());
     const section = this.sectionAnchors.find(section => section.element === anchor);
@@ -284,6 +291,7 @@ export class ChapterRenderer implements ReaderViewport {
   }
 
   updateActiveSection(top = POSITION_TOP_INSET_PX): void {
+    if (this.chapterWindow) return;
     const document = this.document;
     const view = document?.defaultView;
     if (!document || !view || this.layingOut) return;
@@ -349,9 +357,13 @@ export class ChapterRenderer implements ReaderViewport {
     } else {
       range = caretDocument.caretRangeFromPoint?.(x, y);
     }
-    if (!range || !body.contains(range.startContainer)) {
+    const start = this.chapterWindow?.current?.start;
+    const boundary = start?.index === this.chapterIndex && start.fragment
+      ? findAnchor(document, start.fragment) : undefined;
+    if (!range || !body.contains(range.startContainer)
+      || (boundary && (boundary.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_PRECEDING))) {
       range = document.createRange();
-      range.selectNodeContents(body);
+      range.selectNodeContents(boundary ?? body);
       range.collapse(true);
     }
     this.lastCfi = this.book.cfi(range, this.chapterIndex);
@@ -360,7 +372,8 @@ export class ChapterRenderer implements ReaderViewport {
 
   atBookEnd(): boolean {
     const view = this.document?.defaultView;
-    if (!view || this.layingOut || this.chapterIndex !== this.book.chapters.length - 1) return false;
+    if (!view || this.layingOut || this.chapterWindow?.current?.stop
+      || this.chapterIndex !== this.book.chapters.length - 1) return false;
     if (this.settings.navigation === 'pages') {
       const { page, count } = this.pageState();
       return page === count - 1;
@@ -400,7 +413,7 @@ export class ChapterRenderer implements ReaderViewport {
     const document = this.document;
     if (!document) return undefined;
     if (cfi) return this.cfiRect(cfi, document)?.top;
-    return this.findAnchor(document, target.fragment)?.getBoundingClientRect().top ?? 0;
+    return findAnchor(document, target.fragment)?.getBoundingClientRect().top ?? 0;
   }
 
   private scrollToRect(rect: DOMRect): void {

@@ -71,6 +71,7 @@
     }
   },
   "reader": {
+    "frontMatter": "Front matter",
     "open": "Read {title}",
     "back": "Back to library",
     "navigation": "Chapter navigation",
@@ -105,6 +106,10 @@
     "progressUnavailable": "Reading progress is unavailable."
   },
   "settings": {
+    "textWidth": "Text width",
+    "custom": "Custom",
+    "customWidth": "Width in ch (20–240)",
+    "apply": "Apply",
     "title": "Settings",
     "reading": "Reading",
     "scope": "Reading scope",

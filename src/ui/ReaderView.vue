@@ -3,11 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId,
 import { useI18n } from 'vue-i18n';
 import type { BookFile } from '../domain/library';
 import type { GalleryTheme } from '../domain/preferences';
-import type { ReaderTarget } from '../domain/reader';
+import type { LogicalChapter, ReaderTarget } from '../domain/reader';
 import type { ReaderSettings } from '../domain/reader-settings';
 import type { ReaderService, ReadingSession } from '../app/reader-service';
 import ChapterContents from './ChapterContents.vue';
-import { ChapterRenderer, type ReaderViewport, type RendererEvents } from './chapter-renderer';
+import { ChapterRenderer, readerHostStyle, type ReaderViewport, type RendererEvents } from './chapter-renderer';
+import { ChapterWindow } from './chapter-window';
 import { ContinuousRenderer } from './continuous-renderer';
 import { bindReaderTaps, readerTapAction } from './reader-tap';
 import Icon from './Icon.vue';
@@ -40,8 +41,12 @@ const contentsId = useId();
 const contentsOpen = ref(false);
 const focusContentsSearch = ref(false);
 const session = shallowRef<ReadingSession>();
-const chapterIndex = ref(0);
+const spineIndex = ref(0);
+const logicalChapters = shallowRef<readonly LogicalChapter[]>([]);
+const logicalIndex = ref(0);
+const currentChapter = computed(() => logicalChapters.value[logicalIndex.value]);
 const displayedSettings = shallowRef(props.settings);
+const textWidthStyle = computed(() => readerHostStyle(displayedSettings.value, props.mobile));
 const pageIndex = ref(0);
 const pageCount = ref(1);
 const hoveredEdge = ref<-1 | 1>();
@@ -66,17 +71,33 @@ let disposed = false;
 let skipFinalSave = false;
 let pendingNavigation: { target: ReaderTarget; cfi?: string; end?: boolean } = { target: { index: 0, fragment: '' } };
 
-const chapterLabel = computed(() => session.value?.book.chapters[chapterIndex.value]?.label ?? '');
+const contents = computed(() => {
+  const book = session.value?.book;
+  if (!book) return [];
+  if (!logicalChapters.value.length) return book.toc;
+  return logicalChapters.value.map(({ start, tocIndex, label }) => {
+    const entry = tocIndex === undefined ? undefined : book.toc[tocIndex];
+    return entry ?? { href: book.chapters[start.index]!.href, label: label ?? t('reader.frontMatter'), depth: 0 };
+  });
+});
+const chapterLabel = computed(() => currentChapter.value
+  ? contents.value[logicalIndex.value]?.label
+  : session.value?.book.chapters[spineIndex.value]?.label ?? '');
 const wholeBook = computed(() => displayedSettings.value.scope === 'book');
 const paginated = computed(() => displayedSettings.value.navigation === 'pages');
-const continuous = computed(() => wholeBook.value && !paginated.value);
+const continuous = computed(() => !paginated.value && (wholeBook.value
+  || logicalChapters.value.some(chapter => chapter.last > chapter.start.index)));
 const toolbarUsesPages = computed(() => wholeBook.value && paginated.value);
 const previousLabel = computed(() => t(toolbarUsesPages.value ? 'reader.previousPage' : 'reader.previous'));
 const nextLabel = computed(() => t(toolbarUsesPages.value ? 'reader.nextPage' : 'reader.next'));
-const hasPreviousChapter = computed(() => chapterIndex.value > 0);
-const hasNextChapter = computed(() => chapterIndex.value + 1 < (session.value?.book.chapters.length ?? 0));
-const hasPreviousPage = computed(() => pageIndex.value > 0 || (wholeBook.value && hasPreviousChapter.value));
-const hasNextPage = computed(() => pageIndex.value + 1 < pageCount.value || (wholeBook.value && hasNextChapter.value));
+const chapterNumber = computed(() => wholeBook.value ? spineIndex.value : logicalIndex.value);
+const chapterCount = computed(() => wholeBook.value ? session.value?.book.chapters.length ?? 0 : logicalChapters.value.length);
+const hasPreviousChapter = computed(() => chapterNumber.value > 0);
+const hasNextChapter = computed(() => chapterNumber.value + 1 < chapterCount.value);
+const hasPreviousPage = computed(() => pageIndex.value > 0
+  || spineIndex.value > (currentChapter.value?.start.index ?? 0));
+const hasNextPage = computed(() => pageIndex.value + 1 < pageCount.value
+  || spineIndex.value < (currentChapter.value?.last ?? chapterCount.value - 1));
 const previousDisabled = computed(() => loading.value
   || !(toolbarUsesPages.value ? hasPreviousPage.value : hasPreviousChapter.value));
 const nextDisabled = computed(() => loading.value
@@ -129,7 +150,7 @@ function capturePosition(): string | undefined {
 function positionChanged(cfi: string, chapter: number): void {
   if (disposed || !root.value?.clientHeight) return;
   recordPosition(cfi);
-  chapterIndex.value = chapter;
+  spineIndex.value = chapter;
   scheduleAutosave();
 }
 
@@ -189,8 +210,12 @@ const rendererEvents: RendererEvents = {
   },
 };
 
-async function mountRenderer(reading: ReadingSession, settings: ReaderSettings): Promise<void> {
-  if (renderer && displayedSettings.value === settings) return;
+async function mountRenderer(
+  reading: ReadingSession,
+  settings: ReaderSettings,
+  chapterWindow?: ChapterWindow,
+): Promise<void> {
+  if (!chapterWindow && renderer && displayedSettings.value === settings) return;
   renderer?.destroy();
   renderer = undefined;
   displayedSettings.value = settings;
@@ -198,8 +223,8 @@ async function mountRenderer(reading: ReadingSession, settings: ReaderSettings):
   if (disposed) return;
   if (!frame.value || !scrollport.value) throw new Error('missing-reader-viewport');
   renderer = continuous.value
-    ? new ContinuousRenderer(scrollport.value, reading.book, rendererEvents, settings, titleId)
-    : new ChapterRenderer(frame.value, reading.book, rendererEvents, settings);
+    ? new ContinuousRenderer(scrollport.value, reading.book, rendererEvents, settings, titleId, chapterWindow)
+    : new ChapterRenderer(frame.value, reading.book, rendererEvents, settings, false, chapterWindow);
 }
 
 function goTo(target: ReaderTarget, cfi?: string, end?: boolean): Promise<void> {
@@ -216,11 +241,17 @@ function goTo(target: ReaderTarget, cfi?: string, end?: boolean): Promise<void> 
     loading.value = true;
     loadError.value = undefined;
     try {
-      await mountRenderer(reading, props.settings);
+      const settings = props.settings;
+      const plan = settings.scope === 'chapters' ? await reading.book.logicalChapters() : [];
+      if (disposed || requestId !== navigationRequestId) return;
+      logicalChapters.value = plan;
+      const chapterWindow = plan.length ? new ChapterWindow(plan, target, cfi) : undefined;
+      await mountRenderer(reading, settings, chapterWindow);
       if (disposed || requestId !== navigationRequestId || !renderer) return;
       const restored = await renderer.render(target, cfi, end);
       if (disposed || requestId !== navigationRequestId) return;
-      chapterIndex.value = target.index;
+      spineIndex.value = target.index;
+      logicalIndex.value = chapterWindow?.index ?? 0;
       if (!restored) positionWarning.value = true;
       startProgressIndex(reading);
     } catch (error) {
@@ -234,17 +265,20 @@ function goTo(target: ReaderTarget, cfi?: string, end?: boolean): Promise<void> 
   return navigation;
 }
 
-function stepChapter(direction: -1 | 1, end = false): void {
+function stepChapter(direction: -1 | 1): void {
   if (loading.value) return;
-  const next = chapterIndex.value + direction;
-  if (next < 0 || next >= (session.value?.book.chapters.length ?? 0)) return;
-  void goTo({ index: next, fragment: '' }, undefined, end);
+  const next = chapterNumber.value + direction;
+  if (next < 0 || next >= chapterCount.value) return;
+  void goTo(logicalChapters.value[next]?.start ?? { index: next, fragment: '' });
 }
 
 function stepPage(direction: -1 | 1): void {
   if (loading.value || !paginated.value || !renderer) return;
   if (renderer.turnPage?.(direction)) return;
-  if (wholeBook.value) stepChapter(direction, direction < 0);
+  if (direction < 0 ? !hasPreviousPage.value : !hasNextPage.value) return;
+  const index = spineIndex.value + direction;
+  const start = currentChapter.value?.start;
+  void goTo(start?.index === index ? start : { index, fragment: '' }, undefined, direction < 0);
 }
 
 function stepFromToolbar(direction: -1 | 1): void {
@@ -288,7 +322,7 @@ watch(() => props.settings, () => {
     void goTo(target, cfi, end);
   } else {
     const cfi = props.settingsVisible ? settingsCfi ?? currentPosition.value?.cfi : capturePosition();
-    const index = cfi ? book.indexFromCfi(cfi) : chapterIndex.value;
+    const index = cfi ? book.indexFromCfi(cfi) : spineIndex.value;
     void goTo({ index, fragment: '' }, cfi);
   }
 });
@@ -300,6 +334,8 @@ async function start(): Promise<void> {
   renderer = undefined;
   session.value?.destroy();
   session.value = undefined;
+  logicalChapters.value = [];
+  logicalIndex.value = 0;
   openController = new AbortController();
   const signal = openController.signal;
   loading.value = true;
@@ -337,8 +373,10 @@ async function start(): Promise<void> {
   }
 }
 
-function selectSection(href: string): void {
-  const target = session.value?.book.target(href, chapterIndex.value);
+function selectSection(index: number): void {
+  const entry = contents.value[index];
+  if (!entry) return;
+  const target = logicalChapters.value[index]?.start ?? session.value?.book.target(entry.href, spineIndex.value);
   if (!target) return;
   closeContents();
   void goTo(target);
@@ -502,7 +540,7 @@ defineExpose({ flush, closePanels });
         type="button"
         :aria-expanded="contentsOpen"
         :aria-controls="contentsOpen ? contentsId : undefined"
-        :disabled="!session.book.toc.length"
+        :disabled="!contents.length"
         @click="toggleContents"
       >
         <Icon name="list" />{{ t('reader.contents') }}
@@ -570,6 +608,7 @@ defineExpose({ flush, closePanels });
       <iframe
         v-show="!continuous"
         ref="frame"
+        :style="textWidthStyle"
         :class="[$style.frame, { [$style.hidden]: loading || !session, [$style.paginated]: paginated }]"
         :aria-labelledby="titleId"
         referrerpolicy="no-referrer"
@@ -577,6 +616,7 @@ defineExpose({ flush, closePanels });
       <div
         v-show="continuous"
         ref="scrollport"
+        :style="textWidthStyle"
         :class="[$style.scrollport, { [$style.hidden]: loading || !session }]"
         role="region"
         :aria-label="t('reader.document')"
@@ -610,8 +650,8 @@ defineExpose({ flush, closePanels });
         v-if="contentsOpen && session"
         :id="contentsId"
         :class="$style.contents"
-        :entries="session.book.toc"
-        :active-index="activeTocIndex"
+        :entries="contents"
+        :active-index="wholeBook ? activeTocIndex : logicalIndex"
         :busy="loading"
         :focus-search="focusContentsSearch"
         @select="selectSection"
@@ -634,7 +674,7 @@ defineExpose({ flush, closePanels });
       <span :class="$style.chapter">{{ chapterLabel }}</span>
       <div :class="$style.positionDetails">
         <span v-if="!wholeBook && !controlsHidden">
-          {{ t('reader.chapterCount', { current: chapterIndex + 1, total: session.book.chapters.length }) }}
+          {{ t('reader.chapterCount', { current: chapterNumber + 1, total: chapterCount }) }}
         </span>
         <span v-if="progress" aria-hidden="true">
           {{ controlsHidden ? t('reader.compactPage', { ...progress }) : progressLabel }}

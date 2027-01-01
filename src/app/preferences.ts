@@ -16,6 +16,7 @@ import {
   isReaderFont,
   isReadingNavigation,
   isReadingScope,
+  validTextWidth,
   validTypographyValue,
   type ReaderSettings,
 } from '../domain/reader-settings';
@@ -108,9 +109,10 @@ export function withSort(data: unknown, profile: DeviceProfile, sort: BookSort):
 
 export function parseReaderSettings(value: unknown): ReaderSettings {
   if (!isRecord(value)) throw new Error('invalid-reader-settings');
-  const { scope, navigation, alignment, font, fontSize, lineHeight, margin } = value;
+  const { scope, navigation, alignment, font, fontSize, lineHeight, margin, textWidth } = value;
   if (
-    !isReadingScope(scope)
+    !validTextWidth(textWidth)
+    || !isReadingScope(scope)
     || !isReadingNavigation(navigation)
     || !isReaderAlignment(alignment)
     || !isReaderFont(font)
@@ -120,7 +122,7 @@ export function parseReaderSettings(value: unknown): ReaderSettings {
   ) {
     throw new Error('invalid-reader-settings');
   }
-  return { scope, navigation, alignment, font, fontSize, lineHeight, margin };
+  return { scope, navigation, alignment, font, fontSize, lineHeight, margin, textWidth };
 }
 
 function legacyReadingMode(mode: unknown): Partial<ReaderSettings> {

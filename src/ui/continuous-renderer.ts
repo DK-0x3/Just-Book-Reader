@@ -1,5 +1,6 @@
 import type { ReaderBook, ReaderTarget } from '../domain/reader';
 import type { ReaderSettings } from '../domain/reader-settings';
+import type { ChapterWindow } from './chapter-window';
 import { ChapterRenderer, type ReaderViewport, type RendererEvents } from './chapter-renderer';
 
 const READING_EDGE_PX = 16;
@@ -33,6 +34,7 @@ export class ContinuousRenderer implements ReaderViewport {
     private readonly events: RendererEvents,
     private readonly settings: ReaderSettings,
     private readonly titleId: string,
+    private readonly chapterWindow?: ChapterWindow,
   ) {
     this.width = scrollport.clientWidth;
     this.resize = new ResizeObserver(() => this.reflow());
@@ -86,7 +88,7 @@ export class ContinuousRenderer implements ReaderViewport {
     frame.style.position = 'absolute';
     frame.style.visibility = 'hidden';
     frame.style.height = '1px';
-    const renderer = new ChapterRenderer(frame, this.book, this.events, this.settings, true);
+    const renderer = new ChapterRenderer(frame, this.book, this.events, this.settings, true, this.chapterWindow);
     const slot = { index, frame, renderer, ready: false };
     const next = [...this.slots.values()].sort((a, b) => a.index - b.index).find(candidate => candidate.index > index);
     this.slots.set(index, slot);
@@ -119,8 +121,9 @@ export class ContinuousRenderer implements ReaderViewport {
           }
           this.updateTail();
         });
+        const chapter = this.chapterWindow?.current;
         const missing = [index + 1, index - 1].find(neighbor =>
-          neighbor >= 0 && neighbor < this.book.chapters.length
+          neighbor >= (chapter?.start.index ?? 0) && neighbor <= (chapter?.last ?? this.book.chapters.length - 1)
           && !this.slots.has(neighbor) && !this.failedNeighbors.has(neighbor));
         if (missing === undefined) return;
         try {
@@ -203,7 +206,8 @@ export class ContinuousRenderer implements ReaderViewport {
 
   atBookEnd(): boolean {
     const slot = this.visibleSlot();
-    if (this.restoring || !slot?.ready || slot.index !== this.book.chapters.length - 1) return false;
+    if (this.chapterWindow?.current?.stop || this.restoring || !slot?.ready
+      || slot.index !== this.book.chapters.length - 1) return false;
     const bottom = this.scrollport.getBoundingClientRect().top + this.scrollport.clientHeight;
     return slot.frame.getBoundingClientRect().bottom <= bottom + 1;
   }

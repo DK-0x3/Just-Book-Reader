@@ -64,6 +64,7 @@ defineExpose({ flush, setActive });
       />
       <SettingsModal
         v-if="settingsOpen"
+        :mobile="mobile"
         :preferences="appearance"
         @close="closeSettings"
         @reader-change="changeReaderSettings"

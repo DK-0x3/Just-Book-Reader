@@ -199,6 +199,100 @@ describe('bounded offline EPUB archive', () => {
   });
 });
 
+describe('logical EPUB chapters', () => {
+  beforeEach(() => {
+    // epub.js reads HTML lists through Element.children, which xmldom omits even on cloned nodes.
+    const element = new DOMParser().parseFromString('<ol/>', 'application/xml').documentElement;
+    const prototype = Object.getPrototypeOf(element);
+    Object.defineProperty(prototype, 'children', {
+      configurable: true,
+      get(this: Element) {
+        return Array.from(this.childNodes).filter(node => node.nodeType === 1);
+      },
+    });
+    return () => { delete prototype.children; };
+  });
+
+  function navigation(links: string): string {
+    return chapter(`<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc"><ol>${links}</ol></nav>`);
+  }
+
+  it.each(['nav', 'ncx'] as const)('keeps nested %s sections without extra opening chapters', async navigation => {
+    const book = await engine({ navigation });
+    const loading = book.logicalChapters();
+    expect(book.logicalChapters()).toBe(loading);
+    expect(await loading).toMatchObject([
+      { start: { index: 0, fragment: '' }, label: 'First chapter', last: 0, tocIndex: 0 },
+      { start: { index: 1, fragment: '' }, label: 'Second chapter', last: 1, tocIndex: 1 },
+    ]);
+    expect(created).toHaveLength(0);
+  });
+
+  it('splits one XHTML at real anchors, keeps the introduction and merges aliases in reading order', async () => {
+    const book = await engine({
+      firstChapter: chapter('<p>Intro</p><h2 id="a">A</h2><a name="b"/><p id="alias">B</p>'),
+      files: { 'OPS/nav.xhtml': navigation(`
+        <li><a href="Text/one.xhtml#b">B</a></li>
+        <li><a href="Text/one.xhtml#a">A</a></li>
+        <li><a href="Text/one.xhtml#alias">Alias</a></li>
+        <li><a href="Text/one.xhtml#missing">Missing</a></li>
+        <li><a href="Text/one.xhtml#a">Duplicate</a></li>
+        <li><a href="Text/chapter%20two.xhtml">C</a></li>`) },
+    });
+    expect(await book.logicalChapters()).toMatchObject([
+      { start: { index: 0, fragment: '' }, label: undefined, last: 0, stop: 'a' },
+      { start: { index: 0, fragment: 'a' }, label: 'A', last: 0, stop: 'b' },
+      { start: { index: 0, fragment: 'b' }, label: 'B', last: 0, stop: undefined },
+      { start: { index: 1, fragment: '' }, label: 'C', last: 1 },
+    ]);
+  });
+
+  it('continues a chapter across files up to the next anchor without changing physical CFI addresses', async () => {
+    const book = await engine({ files: {
+      'OPS/nav.xhtml': navigation(`
+        <li><a href="Text/one.xhtml">A</a></li>
+        <li><a href="Text/chapter%20two.xhtml#next">B</a></li>`),
+      'OPS/Text/chapter two.xhtml': chapter('<p>Continuation</p><h2 id="next">Next</h2>'),
+    } });
+    expect(await book.logicalChapters()).toMatchObject([
+      { start: { index: 0, fragment: '' }, last: 1, stop: 'next' },
+      { start: { index: 1, fragment: 'next' }, last: 1 },
+    ]);
+    const cfi = 'epubcfi(/6/4[two]!/4/2/1:1)';
+    expect(book.indexFromCfi(cfi)).toBe(1);
+    await book.indexProgress();
+    expect(book.progress(cfi)?.percent).toBeGreaterThan(0);
+    expect(await book.chapter(1)).toContain('Continuation');
+    expect(await book.chapter(1)).toContain('Next');
+  });
+
+  it('stops resolving fragment boundaries when the book is closed', async () => {
+    const book = await engine({ navigation: 'ncx' });
+    const pending = book.logicalChapters();
+    book.destroy();
+    await expect(pending).rejects.toThrow('reader-closed');
+  });
+
+  it('does not open chapter documents for file-level links', async () => {
+    const request = vi.spyOn(ReaderArchive.prototype, 'requestIndexBody');
+    const book = await engine({ files: {
+      'OPS/nav.xhtml': navigation('<li><a href="Text/one.xhtml">Entire work</a></li>'),
+    } });
+    expect(await book.logicalChapters()).toMatchObject([{ start: { index: 0 }, last: 1 }]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the spine when every fragment is missing', async () => {
+    const book = await engine({ files: {
+      'OPS/nav.xhtml': navigation('<li><a href="Text/one.xhtml#absent">Unusable</a></li>'),
+    } });
+    expect(await book.logicalChapters()).toMatchObject([
+      { start: { index: 0, fragment: '' }, last: 0 },
+      { start: { index: 1, fragment: '' }, last: 1 },
+    ]);
+  });
+});
+
 describe('EPUB engine structure', () => {
   it('reads NCX navigation and the spine without loading chapter DOM', async () => {
     const book = await engine({ navigation: 'ncx' });
@@ -213,6 +307,7 @@ describe('EPUB engine structure', () => {
     const book = await engine({ navigation });
     expect(book.chapters.map(chapter => chapter.label)).toEqual(['1', '2']);
     expect(book.toc).toHaveLength(2);
+    expect((await book.logicalChapters()).map(item => item.start.index)).toEqual([0, 1]);
   });
 
   it('honors abort before opening and while a chapter is queued', async () => {

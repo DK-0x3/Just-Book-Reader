@@ -12,7 +12,7 @@ html, body {
 
 body {
   box-sizing: border-box;
-  max-width: 800px;
+  max-width: none;
   margin: 0 auto !important;
   padding: var(--jbr-reader-margin) min(var(--jbr-reader-margin), 15vw) !important;
   font: var(--jbr-reader-size)/var(--jbr-reader-line-height) var(--jbr-reader-font) !important;
@@ -50,7 +50,6 @@ html[data-jbr-flow='pages'] {
 html[data-jbr-flow='pages'] body {
   width: 100vw;
   height: 100vh;
-  max-width: none;
   margin: 0 !important;
   padding: var(--jbr-reader-margin) !important;
   column-count: 1;
@@ -61,6 +60,10 @@ html[data-jbr-flow='pages'] body {
 html[data-jbr-flow='pages'] :where(img, svg) {
   max-height: calc(100vh - 2 * var(--jbr-reader-margin));
   break-inside: avoid;
+}
+
+html[data-jbr-mobile]:not([data-jbr-flow='pages']) body {
+  max-width: 800px;
 }
 
 html[data-jbr-mobile] {

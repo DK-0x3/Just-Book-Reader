@@ -27,6 +27,7 @@ function book(): ReaderBook {
   return {
     title: 'Test', chapters: [{ index: 0, href: 'one', label: 'One' }], toc: [],
     chapter: vi.fn(async () => ''), target: vi.fn(() => ({ index: 0, fragment: '' })),
+    logicalChapters: vi.fn(async () => []),
     indexProgress: vi.fn(async () => {}), progress: vi.fn(),
     indexFromCfi: vi.fn(() => 0), cfi: vi.fn(() => position.cfi),
     range: vi.fn(), destroy: vi.fn(),

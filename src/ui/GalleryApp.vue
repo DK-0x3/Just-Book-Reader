@@ -348,6 +348,7 @@ onUnmounted(() => {
     />
     <SettingsModal
       v-if="settingsOpen"
+      :mobile="preferences.profile === 'mobile'"
       :preferences="appearance"
       @close="closeSettings"
       @reader-change="changeReaderSettings"

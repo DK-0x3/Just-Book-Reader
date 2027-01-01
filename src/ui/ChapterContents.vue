@@ -14,7 +14,7 @@ const props = defineProps<{
   focusSearch: boolean;
 }>();
 const emit = defineEmits<{
-  select: [href: string];
+  select: [index: number];
   close: [];
 }>();
 const { t } = useI18n({ useScope: 'global' });
